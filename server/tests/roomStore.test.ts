@@ -472,4 +472,49 @@ describe('RoomStore', () => {
       }),
     ).toBeNull();
   });
+
+  it('validates YouTube movie metadata and keeps YouTube available across host refresh', () => {
+    expect(
+      validateMovieMetadata({
+        fileId: 'yt-invalid',
+        name: 'YouTube Video',
+        size: 1,
+        duration: 0,
+        sourceType: 'youtube',
+        youtubeId: 'too-short',
+        compatibilityStatus: 'compatible',
+      }),
+    ).toBeNull();
+
+    const yt = validateMovieMetadata({
+      fileId: 'yt-dQw4w9WgXcQ-1',
+      name: 'YouTube Video',
+      size: 1,
+      mimeType: 'video/youtube',
+      duration: 0,
+      sourceType: 'youtube',
+      youtubeId: 'dQw4w9WgXcQ',
+      compatibilityStatus: 'compatible',
+    });
+    expect(yt).not.toBeNull();
+    if (!yt) return;
+
+    const store = makeStore();
+    const created = store.createRoom('Host', 's-host', 1000);
+    expect(store.setMovie(created.room.roomId, 's-host', yt, 2000).ok).toBe(true);
+    expect(store.applyPlaybackCommand('s-host', { action: 'play', position: 10 }, 2500).ok).toBe(true);
+
+    // Host refresh should NOT mark YouTube as lost local source
+    const refreshed = store.joinRoom({
+      roomId: created.room.roomId,
+      name: 'Host',
+      socketId: 's-host-2',
+      sessionToken: created.sessionToken,
+      now: 4000,
+    });
+    expect(refreshed.ok).toBe(true);
+    if (!refreshed.ok) return;
+    expect(refreshed.room.hostSourceAvailable).toBe(true);
+    expect(refreshed.room.playback.status).toBe('playing');
+  });
 });

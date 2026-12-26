@@ -13,9 +13,10 @@ interface Props {
 export function DiagnosticsModal({ open, diagnostics, movie, guestCount, onClose }: Props) {
   if (!open) return null;
 
-  const est = movie
-    ? estimateRequiredUploadMbps(movie.size, movie.duration, Math.max(1, guestCount || 2))
-    : null;
+  const est =
+    movie && (!movie.sourceType || movie.sourceType === 'file')
+      ? estimateRequiredUploadMbps(movie.size, movie.duration, Math.max(1, guestCount || 2))
+      : null;
 
   return (
     <div

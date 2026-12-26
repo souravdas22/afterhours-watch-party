@@ -60,12 +60,27 @@ export function validateMovieMetadata(raw: unknown): MovieMetadata | null {
         ? (m.size * 8) / m.duration
         : 0;
 
+  const sourceType: MovieMetadata['sourceType'] =
+    m.sourceType === 'youtube' || m.sourceType === 'screen' || m.sourceType === 'file'
+      ? m.sourceType
+      : 'file';
+
+  let youtubeId: string | undefined;
+  if (sourceType === 'youtube') {
+    if (typeof m.youtubeId !== 'string' || !/^[a-zA-Z0-9_-]{11}$/.test(m.youtubeId)) {
+      return null;
+    }
+    youtubeId = m.youtubeId;
+  }
+
   return {
     fileId: m.fileId,
     name: safeBaseName,
     size: Math.floor(m.size),
     mimeType,
     duration: m.duration,
+    sourceType,
+    ...(youtubeId ? { youtubeId } : {}),
     width: typeof m.width === 'number' && Number.isFinite(m.width) && m.width > 0 ? Math.floor(m.width) : undefined,
     height: typeof m.height === 'number' && Number.isFinite(m.height) && m.height > 0 ? Math.floor(m.height) : undefined,
     videoCodec: typeof m.videoCodec === 'string' ? m.videoCodec.slice(0, 64) : undefined,

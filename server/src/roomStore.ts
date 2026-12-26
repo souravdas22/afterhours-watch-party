@@ -227,6 +227,8 @@ export class RoomStore {
 
   private pauseForLostHostSource(room: InternalRoom, now: number, reason: 'host_disconnected' | 'movie_source_lost'): boolean {
     if (!room.movie) return false;
+    // YouTube links don't depend on a local file held by the host's browser tab.
+    if (room.movie.sourceType === 'youtube') return false;
     const prevAvailable = room.hostSourceAvailable;
     room.hostSourceAvailable = false;
     if (room.playback.status === 'playing' || room.playback.status === 'buffering') {

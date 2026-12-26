@@ -1488,4 +1488,82 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await Promise.all(contexts.map((c) => c.close()));
     }
   });
+
+  test('new source tabs: Movie file, YouTube link validation & sync, Screen share tab, and Cast button', async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const samplePath = path.resolve(process.cwd(), 'samples', 'manual-sample-12s.webm');
+    test.skip(!fs.existsSync(samplePath), 'samples/manual-sample-12s.webm missing.');
+    const raw = fs.readFileSync(samplePath);
+    const sampleBuffer = Buffer.from(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+
+    const contexts: BrowserContext[] = [];
+    try {
+      const host = await openContext(browser);
+      const guest = await openContext(browser);
+      contexts.push(host.context, guest.context);
+
+      await host.page.goto('/');
+      await expect(host.page.getByText('Ready')).toBeVisible({ timeout: 10_000 });
+      await host.page.getByLabel('Your name').fill('Host');
+      await host.page.getByRole('button', { name: 'Start Room' }).click();
+      await expect(host.page.getByText('Watching now')).toBeVisible({ timeout: 10_000 });
+      await host.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await host.page.getByRole('button', { name: /Copy invite link/i }).click();
+      const inviteUrl = await host.page.evaluate(() => navigator.clipboard.readText());
+
+      await guest.page.goto(inviteUrl);
+      await guest.page.getByLabel('Your name').fill('Guest');
+      await guest.page.getByRole('button', { name: 'Join Room' }).click();
+      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+
+      // 1. Open picker and verify all 3 source tabs
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
+      await expect(host.page.getByRole('tab', { name: 'Movie file' })).toBeVisible();
+      await expect(host.page.getByRole('tab', { name: 'YouTube' })).toBeVisible();
+      await expect(host.page.getByRole('tab', { name: 'Screen share' })).toBeVisible();
+
+      // 2. Screen share tab shows Share screen CTA
+      await host.page.getByRole('tab', { name: 'Screen share' }).click();
+      await expect(host.page.getByRole('button', { name: 'Share screen' })).toBeVisible();
+
+      // 3. YouTube tab rejects invalid link, accepts valid link and syncs room to YouTube mode
+      await host.page.getByRole('tab', { name: 'YouTube' }).click();
+      await host.page.getByLabel('YouTube link').fill('not-a-youtube-url');
+      await host.page.getByRole('button', { name: 'Watch together' }).click();
+      await expect(host.page.getByText(/valid YouTube link/i)).toBeVisible();
+
+      await host.page.getByLabel('YouTube link').fill('https://youtu.be/dQw4w9WgXcQ');
+      await expect(host.page.getByAltText('YouTube video preview')).toBeVisible();
+      await host.page.getByRole('button', { name: 'Watch together' }).click();
+
+      for (const p of [host.page, guest.page]) {
+        await expect(p.getByText('YouTube Video').first()).toBeVisible({ timeout: 10_000 });
+        await expect(p.getByRole('button', { name: 'Cast to TV' })).toBeVisible({ timeout: 10_000 });
+      }
+
+      // 4. Switch back from YouTube to a local movie file and verify Cast button & video stage mount cleanly
+      await host.page.getByRole('button', { name: /Change movie/i }).click();
+      await host.page.getByRole('tab', { name: 'Movie file' }).click();
+      await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
+        name: 'back-to-file.webm',
+        mimeType: 'video/webm',
+        buffer: sampleBuffer,
+      });
+      await expect(host.page.getByText('back-to-file.webm').first()).toBeVisible({ timeout: 10_000 });
+      await host.page.getByRole('button', { name: 'Done' }).click();
+
+      for (const p of [host.page, guest.page]) {
+        await expect(p.getByText('back-to-file.webm').first()).toBeVisible({ timeout: 10_000 });
+        await p.waitForFunction(() => (document.querySelector('video')?.readyState ?? 0) >= 2, null, {
+          timeout: 15_000,
+        });
+        await expect(p.getByRole('button', { name: 'Cast to TV' })).toBeVisible();
+      }
+      console.log('[E2E sources] verified Movie file, YouTube tab, Screen share tab, Cast button, and YouTube -> file switch.');
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+    }
+  });
 });

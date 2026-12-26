@@ -92,6 +92,25 @@ describe('parseAndValidateControlMessage', () => {
     ).toBeNull();
   });
 
+  it('validates screen_meta messages', () => {
+    expect(
+      parseAndValidateControlMessage(JSON.stringify({ type: 'screen_meta', streamId: 'stream-123' })),
+    ).toEqual({ type: 'screen_meta', streamId: 'stream-123' });
+
+    expect(
+      parseAndValidateControlMessage(JSON.stringify({ type: 'screen_meta', streamId: null })),
+    ).toEqual({ type: 'screen_meta', streamId: null });
+
+    expect(
+      parseAndValidateControlMessage(JSON.stringify({ type: 'screen_meta', streamId: 123 })),
+    ).toBeNull();
+    expect(
+      parseAndValidateControlMessage(
+        JSON.stringify({ type: 'screen_meta', streamId: 'x'.repeat(200) }),
+      ),
+    ).toBeNull();
+  });
+
   it('rejects invalid JSON, unknown types, and malformed range_start', () => {
     expect(parseAndValidateControlMessage('not-json')).toBeNull();
     expect(parseAndValidateControlMessage(JSON.stringify({ type: 'evil_cmd' }))).toBeNull();

@@ -10,12 +10,16 @@ export interface IceServerConfig {
   credential?: string;
 }
 
+export type MovieSourceType = 'file' | 'youtube' | 'screen';
+
 export interface MovieMetadata {
   fileId: string;
   name: string;
   size: number;
   mimeType: string;
   duration: number;
+  sourceType?: MovieSourceType;
+  youtubeId?: string;
   width?: number;
   height?: number;
   videoCodec?: string;
@@ -207,6 +211,10 @@ export type MediaControlMessage =
   | {
       type: 'subtitle_clear';
       fileId: string;
+    }
+  | {
+      type: 'screen_meta';
+      streamId: string | null;
     }
   | {
       type: 'ping';

@@ -39,6 +39,7 @@ import { ParticipantSidebar } from './ParticipantSidebar';
 import { ToastContainer } from './ToastContainer';
 import { VideoStage } from './VideoStage';
 import { VoiceSettingsModal } from './VoiceSettingsModal';
+import { YouTubeStage } from './YouTubeStage';
 import type { ToastItem } from '../types';
 
 interface Props {
@@ -80,6 +81,7 @@ export function WatchRoom({
   const [mediaErrorKind, setMediaErrorKind] = useState<'transport' | 'decode' | null>(null);
   const [moviePickerError, setMoviePickerError] = useState<string | null>(null);
   const [hostHasLocalFile, setHostHasLocalFile] = useState(false);
+  const [screenSharingActive, setScreenSharingActive] = useState(false);
 
   // Personal audio state (never synced across participants)
   const [movieVolume, setMovieVolume] = useState(0.9);
@@ -126,6 +128,8 @@ export function WatchRoom({
   const peerManagerRef = useRef<PeerManager | null>(null);
   const hostObjectUrlRef = useRef<string | null>(null);
   const hostLocalFileRef = useRef<File | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const remoteScreenStreamRef = useRef<MediaStream | null>(null);
   const activeFileIdRef = useRef<string | null>(null);
   const lastDriftMsRef = useRef(0);
   const scheduledPlayTimerRef = useRef<number | null>(null);
@@ -245,11 +249,27 @@ export function WatchRoom({
     [],
   );
 
+  const stopLocalScreenTracks = useCallback((notifyPeers = true) => {
+    const stream = screenStreamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) {
+        track.onended = null;
+        track.stop();
+      }
+      screenStreamRef.current = null;
+    }
+    setScreenSharingActive(false);
+    if (notifyPeers) {
+      peerManagerRef.current?.setScreenStream(null);
+    }
+  }, []);
+
   // Smooth audio ducking on personal video volume (never synced!)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    video.muted = movieMuted;
+    const isHostOwnScreen = isHost && snapshot.movie?.sourceType === 'screen';
+    video.muted = isHostOwnScreen ? true : movieMuted;
     const targetVolume =
       voiceSettings.duckingEnabled && someoneSpeaking
         ? Math.min(movieVolume, voiceSettings.duckingLevel)
@@ -275,7 +295,15 @@ export function WatchRoom({
       }
     }, 28);
     return () => clearInterval(timer);
-  }, [movieVolume, movieMuted, someoneSpeaking, voiceSettings.duckingEnabled, voiceSettings.duckingLevel]);
+  }, [
+    movieVolume,
+    movieMuted,
+    someoneSpeaking,
+    voiceSettings.duckingEnabled,
+    voiceSettings.duckingLevel,
+    isHost,
+    snapshot.movie?.sourceType,
+  ]);
 
   // Initialize PeerManager, VoiceEngine, GuestStreamBridge, and Socket listeners
   useEffect(() => {
@@ -326,14 +354,15 @@ export function WatchRoom({
             peerManager.sendControlMessage(peerId, msg),
           );
           const activeMovie = snapshotRef.current.movie;
+          const isFileMovie = activeMovie && (!activeMovie.sourceType || activeMovie.sourceType === 'file');
           const v = videoRef.current;
-          if (activeMovie && v && v.error) {
+          if (isFileMovie && v && v.error) {
             setMediaError(null);
             setMediaErrorKind(null);
             needsPlaybackSyncRef.current = true;
             v.src = streamBridgeRef.current.buildStreamUrl(activeMovie);
             v.load();
-          } else if (activeMovie) {
+          } else if (isFileMovie) {
             setMediaError(null);
             setMediaErrorKind(null);
             needsPlaybackSyncRef.current = true;
@@ -375,6 +404,11 @@ export function WatchRoom({
           setSubtitleDelaySec(0);
           return;
         }
+        if (msg.type === 'screen_meta') {
+          if (isHost || !isCurrentHost(peerId)) return;
+          peerManager.setRemoteScreenStreamId(peerId, msg.streamId);
+          return;
+        }
         if (isHost) {
           // Host only accepts range requests/cancellations from connected guests
           if (!isValidGuest(peerId)) return;
@@ -405,6 +439,16 @@ export function WatchRoom({
       },
       onRemoteAudioTrack: (peerId, stream) => {
         voice.attachRemoteStream(peerId, stream);
+      },
+      onRemoteScreenStream: (peerId, stream) => {
+        if (isHost || !isCurrentHost(peerId)) return;
+        remoteScreenStreamRef.current = stream;
+        if (snapshotRef.current.movie?.sourceType === 'screen' && videoRef.current) {
+          videoRef.current.srcObject = stream;
+          if (stream) {
+            void videoRef.current.play().catch(() => {});
+          }
+        }
       },
       onPeerStateChange: (_peerId, state) => {
         if (state === 'connected') {
@@ -465,6 +509,13 @@ export function WatchRoom({
         setSubtitleDelaySec(0);
         setMediaError(null);
         setMediaErrorKind(null);
+        setIsPlayingLocal(false);
+        if (next.movie?.sourceType !== 'screen') {
+          remoteScreenStreamRef.current = null;
+          if (videoRef.current && videoRef.current.srcObject) {
+            videoRef.current.srcObject = null;
+          }
+        }
       }
 
       if (wasReconnecting) {
@@ -574,23 +625,51 @@ export function WatchRoom({
       streamBridgeRef.current.dispose();
       streamBridgeRef.current.onTransportError = undefined;
       voice.dispose();
+      stopLocalScreenTracks(false);
+      remoteScreenStreamRef.current = null;
       hostLocalFileRef.current = null;
       if (hostObjectUrlRef.current) {
         URL.revokeObjectURL(hostObjectUrlRef.current);
         hostObjectUrlRef.current = null;
       }
     };
-  }, [socket, selfId, isHost, applyAuthoritativePlayback, pushToast, onLeave]);
+  }, [socket, selfId, isHost, applyAuthoritativePlayback, pushToast, onLeave, stopLocalScreenTracks]);
 
-  // Attach guest <video> src when movie changes
+  // Attach local or remote video source when movie or sourceType changes
   useEffect(() => {
     const movie = snapshot.movie;
-    if (isHost) return;
-
     const video = videoRef.current;
+
     if (!movie) {
       activeFileIdRef.current = null;
-      streamBridgeRef.current.setMovie(null);
+      if (!isHost) streamBridgeRef.current.setMovie(null);
+      setMediaError(null);
+      setMediaErrorKind(null);
+      setDuration(0);
+      setCurrentTime(0);
+      setBufferedEnd(0);
+      if (video) {
+        video.srcObject = null;
+        video.removeAttribute('src');
+        video.load();
+      }
+      return;
+    }
+
+    if (movie.sourceType === 'youtube') {
+      activeFileIdRef.current = movie.fileId;
+      if (!isHost) streamBridgeRef.current.setMovie(null);
+      setMediaError(null);
+      setMediaErrorKind(null);
+      setDuration(movie.duration || 0);
+      setCurrentTime(0);
+      setBufferedEnd(0);
+      return;
+    }
+
+    if (movie.sourceType === 'screen') {
+      activeFileIdRef.current = movie.fileId;
+      if (!isHost) streamBridgeRef.current.setMovie(null);
       setMediaError(null);
       setMediaErrorKind(null);
       setDuration(0);
@@ -598,12 +677,30 @@ export function WatchRoom({
       setBufferedEnd(0);
       if (video) {
         video.removeAttribute('src');
-        video.load();
+        const stream = isHost ? screenStreamRef.current : remoteScreenStreamRef.current;
+        video.srcObject = stream;
+        if (isHost) video.muted = true;
+        if (stream) {
+          void video.play().catch(() => {});
+        }
       }
       return;
     }
 
-    if (activeFileIdRef.current === movie.fileId) return;
+    // Standard local file / P2P movie mode
+    if (isHost) {
+      activeFileIdRef.current = movie.fileId;
+      if (video && hostObjectUrlRef.current) {
+        video.srcObject = null;
+        if (video.getAttribute('src') !== hostObjectUrlRef.current) {
+          video.src = hostObjectUrlRef.current;
+          video.load();
+        }
+      }
+      return;
+    }
+
+    if (activeFileIdRef.current === movie.fileId && video?.getAttribute('src')) return;
     activeFileIdRef.current = movie.fileId;
     setMediaError(null);
     setMediaErrorKind(null);
@@ -622,12 +719,13 @@ export function WatchRoom({
         );
       }
       if (videoRef.current) {
+        videoRef.current.srcObject = null;
         videoRef.current.src = streamBridgeRef.current.buildStreamUrl(movie);
         videoRef.current.load();
       }
     };
     void startStream();
-  }, [isHost, snapshot.movie?.fileId]);
+  }, [isHost, snapshot.movie?.fileId, snapshot.movie?.sourceType]);
 
   // Bind HTML5 <video> lifecycle events
   useEffect(() => {
@@ -731,7 +829,7 @@ export function WatchRoom({
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
     };
-  }, [getBufferAhead, isHost, socket]);
+  }, [getBufferAhead, isHost, socket, snapshot.movie?.sourceType]);
 
   // Drift check & diagnostics collection loop (every 1.5s)
   useEffect(() => {
@@ -741,7 +839,11 @@ export function WatchRoom({
       let driftMs = lastDriftMsRef.current;
       let bufferSeconds = 0;
 
-      if (video && snapshotRef.current.movie) {
+      if (
+        video &&
+        snapshotRef.current.movie &&
+        (!snapshotRef.current.movie.sourceType || snapshotRef.current.movie.sourceType === 'file')
+      ) {
         const buf = getBufferAhead(video);
         bufferSeconds = buf.ahead;
         setBufferedEnd(buf.end);
@@ -820,16 +922,19 @@ export function WatchRoom({
   // Actions
   const handlePlayPause = useCallback(
     (intent?: 'play' | 'pause') => {
-      const video = videoRef.current;
-      if (!snapshotRef.current.movie || !video) return;
+      const movie = snapshotRef.current.movie;
+      if (!movie || movie.sourceType === 'screen') return;
       voiceRef.current.resumePlayback();
       const pb = snapshotRef.current.playback;
+      const pos =
+        videoRef.current?.currentTime ??
+        getEffectivePosition(pb, clockRef.current.nowServerTime());
 
       if (intent === 'pause') {
         if (pb.status === 'playing' || pb.status === 'buffering') {
           socket.emit('playback:command', {
             action: 'pause',
-            position: video.currentTime,
+            position: pos,
             clientRevision: pb.revision,
           });
         }
@@ -840,7 +945,7 @@ export function WatchRoom({
         if (pb.status !== 'playing') {
           socket.emit('playback:command', {
             action: 'play',
-            position: pb.status === 'ended' ? 0 : video.currentTime,
+            position: pb.status === 'ended' ? 0 : pos,
             clientRevision: pb.revision,
           });
         }
@@ -850,13 +955,13 @@ export function WatchRoom({
       if (pb.status === 'playing') {
         socket.emit('playback:command', {
           action: 'pause',
-          position: video.currentTime,
+          position: pos,
           clientRevision: pb.revision,
         });
       } else {
         socket.emit('playback:command', {
           action: 'play',
-          position: pb.status === 'ended' ? 0 : video.currentTime,
+          position: pb.status === 'ended' ? 0 : pos,
           clientRevision: pb.revision,
         });
       }
@@ -866,8 +971,9 @@ export function WatchRoom({
 
   const handleSeek = useCallback(
     (targetSec: number) => {
-      if (!snapshotRef.current.movie) return;
-      if (!isHost) {
+      const movie = snapshotRef.current.movie;
+      if (!movie || movie.sourceType === 'screen') return;
+      if (!isHost && (!movie.sourceType || movie.sourceType === 'file')) {
         streamBridgeRef.current.cancelAll();
       }
       if (videoRef.current) {
@@ -906,7 +1012,11 @@ export function WatchRoom({
         stagedUrl = URL.createObjectURL(file);
 
         const currentMovie = snapshotRef.current.movie;
-        const isReselectFlow = Boolean(currentMovie && !hostLocalFileRef.current);
+        const isReselectFlow = Boolean(
+          currentMovie &&
+            (!currentMovie.sourceType || currentMovie.sourceType === 'file') &&
+            !hostLocalFileRef.current,
+        );
 
         // If host refreshed and reselected the SAME file, restore streaming without resetting playback position
         if (isReselectFlow && currentMovie) {
@@ -973,6 +1083,7 @@ export function WatchRoom({
         }
 
         // Commit only after validation AND server approval succeeded
+        stopLocalScreenTracks(true);
         const prevFileId = currentMovie?.fileId;
         const urlToCommit = stagedUrl;
         stagedUrl = null;
@@ -996,11 +1107,13 @@ export function WatchRoom({
         }
 
         if (videoRef.current) {
+          videoRef.current.srcObject = null;
           videoRef.current.src = urlToCommit;
           videoRef.current.load();
         }
         setDuration(meta.duration || 0);
         setCurrentTime(0);
+        setIsPlayingLocal(false);
         setMediaError(null);
         setMediaErrorKind(null);
 
@@ -1024,8 +1137,200 @@ export function WatchRoom({
         setInspectingMovie(false);
       }
     },
-    [isHost, pushToast, socket],
+    [isHost, pushToast, socket, stopLocalScreenTracks],
   );
+
+  const handleSelectYouTube = useCallback(
+    async (videoId: string) => {
+      if (!isHost) return;
+      const meta: MovieMetadata = {
+        fileId: `yt-${videoId}-${Date.now().toString(36)}`,
+        name: 'YouTube Video',
+        size: 1,
+        mimeType: 'video/youtube',
+        duration: 0,
+        sourceType: 'youtube',
+        youtubeId: videoId,
+        compatibilityStatus: 'compatible',
+        estimatedBitrateBps: 0,
+        selectedAt: Date.now(),
+      };
+
+      const prevFileId = snapshotRef.current.movie?.fileId;
+      const ack = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        socket.emit('movie:set', meta, (res?: { ok: boolean; error?: string }) => {
+          resolve(res ?? { ok: false, error: 'No response from server.' });
+        });
+      });
+      if (!ack.ok) {
+        pushToast('error', ack.error || 'Couldn’t load that YouTube video.');
+        return;
+      }
+
+      stopLocalScreenTracks(true);
+      if (hostObjectUrlRef.current) {
+        URL.revokeObjectURL(hostObjectUrlRef.current);
+        hostObjectUrlRef.current = null;
+      }
+      hostLocalFileRef.current = null;
+      setHostHasLocalFile(false);
+      setSubtitleBinding(null);
+      setSubtitleDelaySec(0);
+      if (prevFileId) {
+        peerManagerRef.current?.broadcastControlMessage({
+          type: 'subtitle_clear',
+          fileId: prevFileId,
+        });
+      }
+      setMediaError(null);
+      setMediaErrorKind(null);
+      setDuration(0);
+      setCurrentTime(0);
+      setIsPlayingLocal(false);
+      pushToast('success', 'YouTube video ready for everyone.');
+    },
+    [isHost, pushToast, socket, stopLocalScreenTracks],
+  );
+
+  const handleStopScreenShare = useCallback(() => {
+    if (!isHost) return;
+    stopLocalScreenTracks(true);
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    if (snapshotRef.current.movie?.sourceType === 'screen') {
+      socket.emit('movie:set', null);
+      pushToast('info', 'Stopped sharing your screen.');
+    }
+  }, [isHost, pushToast, socket, stopLocalScreenTracks]);
+
+  const handleStartScreenShare = useCallback(async () => {
+    if (!isHost) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      pushToast('error', 'Screen sharing isn’t supported in this browser. Try Chrome or Edge.');
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30 },
+        audio: true,
+      });
+    } catch (err) {
+      if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        return;
+      }
+      pushToast('error', 'Couldn’t start screen sharing. Check your browser permissions.');
+      return;
+    }
+
+    const meta: MovieMetadata = {
+      fileId: `screen-${Date.now().toString(36)}`,
+      name: 'Shared screen',
+      size: 1,
+      mimeType: 'video/screen',
+      duration: 0,
+      sourceType: 'screen',
+      compatibilityStatus: 'compatible',
+      estimatedBitrateBps: 0,
+      selectedAt: Date.now(),
+    };
+
+    const prevFileId = snapshotRef.current.movie?.fileId;
+    const ack = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      socket.emit('movie:set', meta, (res?: { ok: boolean; error?: string }) => {
+        resolve(res ?? { ok: false, error: 'No response from server.' });
+      });
+    });
+
+    if (!ack.ok) {
+      for (const t of stream.getTracks()) t.stop();
+      pushToast('error', ack.error || 'Couldn’t start sharing your screen.');
+      return;
+    }
+
+    stopLocalScreenTracks(false);
+    if (hostObjectUrlRef.current) {
+      URL.revokeObjectURL(hostObjectUrlRef.current);
+      hostObjectUrlRef.current = null;
+    }
+    hostLocalFileRef.current = null;
+    setHostHasLocalFile(false);
+    setSubtitleBinding(null);
+    setSubtitleDelaySec(0);
+    if (prevFileId) {
+      peerManagerRef.current?.broadcastControlMessage({
+        type: 'subtitle_clear',
+        fileId: prevFileId,
+      });
+    }
+
+    screenStreamRef.current = stream;
+    setScreenSharingActive(true);
+    setMediaError(null);
+    setMediaErrorKind(null);
+
+    for (const track of stream.getVideoTracks()) {
+      track.onended = () => {
+        handleStopScreenShare();
+      };
+    }
+
+    peerManagerRef.current?.setScreenStream(stream);
+    if (videoRef.current) {
+      videoRef.current.removeAttribute('src');
+      videoRef.current.srcObject = stream;
+      videoRef.current.muted = true;
+      void videoRef.current.play().catch(() => {});
+    }
+    pushToast('success', 'Sharing your screen.');
+  }, [handleStopScreenShare, isHost, pushToast, socket, stopLocalScreenTracks]);
+
+  const handleCast = useCallback(async () => {
+    const movie = snapshotRef.current.movie;
+    if (movie?.sourceType === 'youtube') {
+      pushToast(
+        'info',
+        'To cast YouTube to your TV, open Chrome’s menu (⋮) → Cast, or use YouTube’s Cast button.',
+      );
+      return;
+    }
+    const video = videoRef.current as
+      | (HTMLVideoElement & {
+          remote?: { prompt?: () => Promise<void> };
+          webkitShowPlaybackTargetPicker?: () => void;
+        })
+      | null;
+    if (!video) {
+      pushToast('info', 'Play a video first, then click Cast.');
+      return;
+    }
+    if (video.remote?.prompt) {
+      try {
+        await video.remote.prompt();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        pushToast(
+          'info',
+          'No TV found right now. You can also cast this tab from Chrome’s menu (⋮) → Cast.',
+        );
+      }
+      return;
+    }
+    if (typeof video.webkitShowPlaybackTargetPicker === 'function') {
+      try {
+        video.webkitShowPlaybackTargetPicker();
+      } catch {
+        pushToast('info', 'Couldn’t open AirPlay right now.');
+      }
+      return;
+    }
+    pushToast(
+      'info',
+      'Your browser doesn’t show a direct cast button here. Try Chrome’s menu (⋮) → Cast to send this tab to your TV.',
+    );
+  }, [pushToast]);
 
   const handleSelectSubtitle = useCallback(
     async (file: File) => {
@@ -1307,45 +1612,97 @@ export function WatchRoom({
               theatreMode ? 'max-w-none' : 'max-w-6xl'
             }`}
           >
-            <VideoStage
-              videoRef={videoRef}
-              isHost={isHost}
-              movie={snapshot.movie}
-              playback={snapshot.playback}
-              bufferingNames={bufferingNames}
-              currentTime={currentTime}
-              duration={duration}
-              bufferedEnd={bufferedEnd}
-              isPlayingLocal={isPlayingLocal}
-              movieVolume={movieVolume}
-              movieMuted={movieMuted}
-              ducked={voiceSettings.duckingEnabled && someoneSpeaking}
-              subtitleTrack={subtitleTrack}
-              subtitlesEnabled={subtitlesEnabled}
-              subtitleDelaySec={subtitleDelaySec}
-              mediaError={mediaError}
-              mediaErrorKind={mediaErrorKind}
-              hostSourceAvailable={
-                isHost
-                  ? !snapshot.movie || (snapshot.hostSourceAvailable && hostHasLocalFile)
-                  : snapshot.hostSourceAvailable
-              }
-              onPlayPause={handlePlayPause}
-              onSeek={handleSeek}
-              onVolumeChange={(v) => {
-                setMovieVolume(v);
-                if (v > 0 && movieMuted) setMovieMuted(false);
-              }}
-              onToggleMute={() => setMovieMuted((m) => !m)}
-              onOpenMoviePicker={() => setMoviePickerOpen(true)}
-              onToggleSubtitles={() => setSubtitlesEnabled((s) => !s)}
-              onSubtitleDelayChange={(d) => setSubtitleDelaySec((cur) => Number((cur + d).toFixed(1)))}
-              onLoadSubtitleFile={(f) => void handleSelectSubtitle(f)}
-              onForceResume={handleForceResume}
-              theatreMode={theatreMode}
-              onToggleTheatre={() => setTheatreMode((t) => !t)}
-              onUserInteraction={() => voiceRef.current.resumePlayback()}
-            />
+            {snapshot.movie?.sourceType === 'youtube' && snapshot.movie.youtubeId ? (
+              <YouTubeStage
+                videoId={snapshot.movie.youtubeId}
+                playback={snapshot.playback}
+                getServerNow={() => clockRef.current.nowServerTime()}
+                volume={movieVolume}
+                muted={movieMuted}
+                ducked={voiceSettings.duckingEnabled && someoneSpeaking}
+                isHost={isHost}
+                onUserPlay={(pos) => {
+                  voiceRef.current.resumePlayback();
+                  socket.emit('playback:command', {
+                    action: 'play',
+                    position: pos,
+                    clientRevision: snapshotRef.current.playback.revision,
+                  });
+                }}
+                onUserPause={(pos) => {
+                  socket.emit('playback:command', {
+                    action: 'pause',
+                    position: pos,
+                    clientRevision: snapshotRef.current.playback.revision,
+                  });
+                }}
+                onUserSeek={(pos) => {
+                  socket.emit('playback:command', {
+                    action: 'seek',
+                    position: pos,
+                    clientRevision: snapshotRef.current.playback.revision,
+                  });
+                }}
+                onVolumeChange={(v) => {
+                  setMovieVolume(v);
+                  if (v > 0 && movieMuted) setMovieMuted(false);
+                }}
+                onToggleMute={() => setMovieMuted((m) => !m)}
+                onEnded={() => {
+                  if (isHost && snapshotRef.current.playback.status === 'playing') {
+                    socket.emit('playback:command', { action: 'ended' });
+                  }
+                }}
+                onDurationChange={(dur) => {
+                  if (dur > 0) setDuration(dur);
+                }}
+                onCastHint={() => void handleCast()}
+              />
+            ) : (
+              <VideoStage
+                videoRef={videoRef}
+                isHost={isHost}
+                movie={snapshot.movie}
+                playback={snapshot.playback}
+                bufferingNames={bufferingNames}
+                currentTime={currentTime}
+                duration={duration}
+                bufferedEnd={bufferedEnd}
+                isPlayingLocal={isPlayingLocal}
+                movieVolume={movieVolume}
+                movieMuted={movieMuted}
+                ducked={voiceSettings.duckingEnabled && someoneSpeaking}
+                subtitleTrack={subtitleTrack}
+                subtitlesEnabled={subtitlesEnabled}
+                subtitleDelaySec={subtitleDelaySec}
+                mediaError={mediaError}
+                mediaErrorKind={mediaErrorKind}
+                hostSourceAvailable={
+                  isHost
+                    ? !snapshot.movie ||
+                      snapshot.movie.sourceType === 'youtube' ||
+                      (snapshot.hostSourceAvailable && hostHasLocalFile)
+                    : snapshot.hostSourceAvailable
+                }
+                onPlayPause={handlePlayPause}
+                onSeek={handleSeek}
+                onVolumeChange={(v) => {
+                  setMovieVolume(v);
+                  if (v > 0 && movieMuted) setMovieMuted(false);
+                }}
+                onToggleMute={() => setMovieMuted((m) => !m)}
+                onOpenMoviePicker={() => setMoviePickerOpen(true)}
+                onStopScreenShare={isHost ? handleStopScreenShare : undefined}
+                onCast={() => void handleCast()}
+                onToggleSubtitles={() => setSubtitlesEnabled((s) => !s)}
+                onSubtitleDelayChange={(d) => setSubtitleDelaySec((cur) => Number((cur + d).toFixed(1)))}
+                onLoadSubtitleFile={(f) => void handleSelectSubtitle(f)}
+                onForceResume={handleForceResume}
+                theatreMode={theatreMode}
+                onToggleTheatre={() => setTheatreMode((t) => !t)}
+                onUserInteraction={() => voiceRef.current.resumePlayback()}
+              />
+            )}
 
             {/* Bottom Voice & Room Dock */}
             <div className="glass-panel rounded-2xl px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
@@ -1387,17 +1744,24 @@ export function WatchRoom({
               <div className="flex items-center gap-3 text-xs text-zinc-400">
                 {snapshot.movie ? (
                   <span className="font-mono-num hidden sm:inline">
-                    {formatBytes(snapshot.movie.size)}
-                    {snapshot.movie.duration > 0 ? ` · ${formatTime(snapshot.movie.duration)}` : ''}
+                    {snapshot.movie.sourceType === 'youtube'
+                      ? `YouTube${duration > 0 ? ` · ${formatTime(duration)}` : ''}`
+                      : snapshot.movie.sourceType === 'screen'
+                        ? 'Live screen'
+                        : `${formatBytes(snapshot.movie.size)}${
+                            snapshot.movie.duration > 0 ? ` · ${formatTime(snapshot.movie.duration)}` : ''
+                          }`}
                   </span>
                 ) : (
                   <span className="hidden sm:inline">Space pause · M mute · V mic · F fullscreen</span>
                 )}
-                <span className="px-2 py-0.5 rounded-full bg-white/5 text-[11px] font-mono-num text-zinc-300">
-                  {Math.abs(diagnostics.driftMs) < 100
-                    ? 'In sync'
-                    : `Sync ${diagnostics.driftMs >= 0 ? '+' : ''}${Math.round(diagnostics.driftMs)}ms`}
-                </span>
+                {snapshot.movie?.sourceType !== 'screen' && (
+                  <span className="px-2 py-0.5 rounded-full bg-white/5 text-[11px] font-mono-num text-zinc-300">
+                    {Math.abs(diagnostics.driftMs) < 100
+                      ? 'In sync'
+                      : `Sync ${diagnostics.driftMs >= 0 ? '+' : ''}${Math.round(diagnostics.driftMs)}ms`}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1452,10 +1816,19 @@ export function WatchRoom({
         open={moviePickerOpen}
         inspecting={inspectingMovie}
         selectedMovie={snapshot.movie}
-        needsReselect={isHost && Boolean(snapshot.movie) && !hostHasLocalFile}
+        needsReselect={
+          isHost &&
+          Boolean(snapshot.movie) &&
+          (!snapshot.movie?.sourceType || snapshot.movie.sourceType === 'file') &&
+          !hostHasLocalFile
+        }
         selectionError={moviePickerError}
         guestCount={guestCount}
+        screenSharingActive={screenSharingActive}
         onSelectFile={(f) => void handleSelectMovieFile(f)}
+        onSelectYouTube={(id) => void handleSelectYouTube(id)}
+        onStartScreenShare={() => void handleStartScreenShare()}
+        onStopScreenShare={handleStopScreenShare}
         onSelectSubtitle={(f) => void handleSelectSubtitle(f)}
         onClose={() => {
           setMoviePickerError(null);

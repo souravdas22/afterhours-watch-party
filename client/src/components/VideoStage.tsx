@@ -6,10 +6,12 @@ import {
   type MouseEvent,
 } from 'react';
 import {
+  Cast,
   Film,
   Loader2,
   Maximize,
   Minimize,
+  MonitorUp,
   Pause,
   PictureInPicture2,
   Play,
@@ -48,6 +50,8 @@ interface Props {
   onVolumeChange: (v: number) => void;
   onToggleMute: () => void;
   onOpenMoviePicker: () => void;
+  onStopScreenShare?: () => void;
+  onCast?: () => void;
   onToggleSubtitles: () => void;
   onSubtitleDelayChange: (delta: number) => void;
   onLoadSubtitleFile: (file: File) => void;
@@ -81,6 +85,8 @@ export function VideoStage({
   onVolumeChange,
   onToggleMute,
   onOpenMoviePicker,
+  onStopScreenShare,
+  onCast,
   onToggleSubtitles,
   onSubtitleDelayChange,
   onLoadSubtitleFile,
@@ -157,9 +163,11 @@ export function VideoStage({
     onSeek(pct * effectiveDuration);
   };
 
-  const showSourceLostOverlay = Boolean(movie) && !hostSourceAvailable;
+  const isScreenShare = movie?.sourceType === 'screen';
+  const showSourceLostOverlay = Boolean(movie) && !hostSourceAvailable && !isScreenShare;
   const showBufferingOverlay =
     Boolean(movie) &&
+    !isScreenShare &&
     hostSourceAvailable &&
     (playback.status === 'buffering' || bufferingNames.length > 0);
 
@@ -320,6 +328,27 @@ export function VideoStage({
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">{mediaError}</p>
           </div>
+        </div>
+      )}
+
+      {/* Live screen share badge */}
+      {isScreenShare && (
+        <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-lg">
+            <MonitorUp className="w-3 h-3" /> Live screen
+          </span>
+          {isHost && onStopScreenShare && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onStopScreenShare();
+              }}
+              className="rounded-full bg-black/75 hover:bg-black/90 border border-white/15 px-3 py-1 text-[11px] font-medium text-white transition"
+            >
+              Stop sharing
+            </button>
+          )}
         </div>
       )}
 
@@ -503,6 +532,18 @@ export function VideoStage({
                     </>
                   )}
                 </div>
+              )}
+
+              {onCast && !isScreenShare && (
+                <button
+                  type="button"
+                  onClick={onCast}
+                  className="p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                  title="Cast to TV"
+                  aria-label="Cast to TV"
+                >
+                  <Cast className="w-4 h-4" />
+                </button>
               )}
 
               {document.pictureInPictureEnabled && (

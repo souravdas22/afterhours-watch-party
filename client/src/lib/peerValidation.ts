@@ -117,6 +117,13 @@ export function parseAndValidateControlMessage(rawText: string): MediaControlMes
       return { type: 'subtitle_clear', fileId: parsed.fileId };
     }
 
+    case 'screen_meta': {
+      if (parsed.streamId !== null && (typeof parsed.streamId !== 'string' || parsed.streamId.length > 160)) {
+        return null;
+      }
+      return { type: 'screen_meta', streamId: parsed.streamId };
+    }
+
     case 'subtitle_share': {
       if (!isSafeId(parsed.fileId, 4, 128)) return null;
       if (!isPlainObject(parsed.track)) return null;

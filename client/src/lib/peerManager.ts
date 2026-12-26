@@ -13,6 +13,8 @@ interface PeerEntry {
   pc: RTCPeerConnection;
   dataChannel: RTCDataChannel | null;
   audioTransceiver: RTCRtpTransceiver | null;
+  screenSenders: RTCRtpSender[];
+  remoteScreenStreamId: string | null;
   pendingCandidates: RTCIceCandidateInit[];
   makingOffer: boolean;
   polite: boolean;
@@ -29,6 +31,7 @@ export interface PeerManagerCallbacks {
   onControlMessage?: (peerId: string, msg: MediaControlMessage) => void;
   onBinaryMessage?: (peerId: string, buf: ArrayBuffer) => void;
   onRemoteAudioTrack?: (peerId: string, stream: MediaStream) => void;
+  onRemoteScreenStream?: (peerId: string, stream: MediaStream | null) => void;
   onPeerStateChange?: (peerId: string, state: RTCPeerConnectionState) => void;
 }
 
@@ -42,6 +45,7 @@ export class PeerManager {
   private selfId = '';
   private iceServers: IceServerConfig[] = [];
   private localAudioTrack: MediaStreamTrack | null = null;
+  private localScreenStream: MediaStream | null = null;
 
   constructor(private readonly callbacks: PeerManagerCallbacks) {}
 
@@ -64,6 +68,48 @@ export class PeerManager {
         } catch {
           // ignore
         }
+      }
+    }
+  }
+
+  setScreenStream(stream: MediaStream | null): void {
+    this.localScreenStream = stream;
+    for (const entry of this.peers.values()) {
+      this.syncScreenSenders(entry, stream);
+      this.sendControlMessage(entry.peerId, {
+        type: 'screen_meta',
+        streamId: stream?.id ?? null,
+      });
+    }
+  }
+
+  setRemoteScreenStreamId(peerId: string, streamId: string | null): void {
+    const entry = this.peers.get(peerId);
+    if (!entry) return;
+    entry.remoteScreenStreamId = streamId;
+    if (!streamId) {
+      this.callbacks.onRemoteScreenStream?.(peerId, null);
+    }
+  }
+
+  private syncScreenSenders(entry: PeerEntry, stream: MediaStream | null): void {
+    // Remove previous screen-share senders cleanly
+    for (const sender of entry.screenSenders) {
+      try {
+        entry.pc.removeTrack(sender);
+      } catch {
+        // ignore if already removed/closed
+      }
+    }
+    entry.screenSenders = [];
+
+    if (!stream) return;
+    for (const track of stream.getTracks()) {
+      try {
+        const sender = entry.pc.addTrack(track, stream);
+        entry.screenSenders.push(sender);
+      } catch {
+        // ignore transient error
       }
     }
   }
@@ -134,6 +180,8 @@ export class PeerManager {
       pc,
       dataChannel: null,
       audioTransceiver: null,
+      screenSenders: [],
+      remoteScreenStreamId: null,
       pendingCandidates: [],
       makingOffer: false,
       polite,
@@ -154,6 +202,11 @@ export class PeerManager {
       // fallback if browser rejects string kind
     }
 
+    // If a screen share is already active when a new peer connects/reconnects, attach it
+    if (this.localScreenStream) {
+      this.syncScreenSenders(entry, this.localScreenStream);
+    }
+
     // Impolite peer initiates the ordered reliable DataChannel
     if (!polite) {
       const dc = pc.createDataChannel('afterhours-media', { ordered: true });
@@ -167,8 +220,22 @@ export class PeerManager {
     };
 
     pc.ontrack = (ev) => {
+      const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
+      const isScreenAudio =
+        ev.track.kind === 'audio' &&
+        Boolean(entry.remoteScreenStreamId && stream.id === entry.remoteScreenStreamId);
+
+      if (ev.track.kind === 'video' || isScreenAudio) {
+        this.callbacks.onRemoteScreenStream?.(peerId, stream);
+        ev.track.onended = () => {
+          if (ev.track.kind === 'video') {
+            this.callbacks.onRemoteScreenStream?.(peerId, null);
+          }
+        };
+        return;
+      }
+
       if (ev.track.kind === 'audio') {
-        const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
         this.callbacks.onRemoteAudioTrack?.(peerId, stream);
       }
     };
@@ -234,6 +301,12 @@ export class PeerManager {
     entry.dataChannel = dc;
 
     dc.onopen = () => {
+      if (this.localScreenStream) {
+        this.sendControlMessage(entry.peerId, {
+          type: 'screen_meta',
+          streamId: this.localScreenStream.id,
+        });
+      }
       this.callbacks.onDataChannelOpen?.(entry.peerId, dc);
     };
 
