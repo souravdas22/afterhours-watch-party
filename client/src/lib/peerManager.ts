@@ -17,6 +17,8 @@ interface PeerEntry {
   remoteScreenStreamId: string | null;
   pendingCandidates: RTCIceCandidateInit[];
   makingOffer: boolean;
+  ignoreOffer: boolean;
+  isSettingRemoteAnswerPending: boolean;
   polite: boolean;
   lastBytesSent: number;
   lastBytesReceived: number;
@@ -62,7 +64,7 @@ export class PeerManager {
       const sender = entry.audioTransceiver?.sender;
       if (sender) {
         void sender.replaceTrack(track).catch(() => {});
-      } else if (track) {
+      } else if (track && !entry.polite) {
         try {
           entry.audioTransceiver = entry.pc.addTransceiver(track, { direction: 'sendrecv' });
         } catch {
@@ -184,6 +186,8 @@ export class PeerManager {
       remoteScreenStreamId: null,
       pendingCandidates: [],
       makingOffer: false,
+      ignoreOffer: false,
+      isSettingRemoteAnswerPending: false,
       polite,
       lastBytesSent: 0,
       lastBytesReceived: 0,
@@ -193,24 +197,24 @@ export class PeerManager {
 
     this.peers.set(peerId, entry);
 
-    // Always create an audio transceiver so voice can be enabled/muted without renegotiating
-    try {
-      entry.audioTransceiver = pc.addTransceiver(this.localAudioTrack ?? 'audio', {
-        direction: 'sendrecv',
-      });
-    } catch {
-      // fallback if browser rejects string kind
+    // Impolite peer exclusively creates the single bidirectional audio transceiver and DataChannel.
+    // The polite peer adopts that exact transceiver on offer and flips it to sendrecv before answering.
+    // This eliminates duplicate m=audio transceivers, glare loops, and sendonly/recvonly mismatches.
+    if (!polite) {
+      try {
+        entry.audioTransceiver = pc.addTransceiver(this.localAudioTrack ?? 'audio', {
+          direction: 'sendrecv',
+        });
+      } catch {
+        // fallback if browser rejects string kind
+      }
+      const dc = pc.createDataChannel('afterhours-media', { ordered: true });
+      this.bindDataChannel(entry, dc);
     }
 
     // If a screen share is already active when a new peer connects/reconnects, attach it
     if (this.localScreenStream) {
       this.syncScreenSenders(entry, this.localScreenStream);
-    }
-
-    // Impolite peer initiates the ordered reliable DataChannel
-    if (!polite) {
-      const dc = pc.createDataChannel('afterhours-media', { ordered: true });
-      this.bindDataChannel(entry, dc);
     }
 
     pc.ondatachannel = (ev) => {
@@ -220,6 +224,7 @@ export class PeerManager {
     };
 
     pc.ontrack = (ev) => {
+      if (this.peers.get(peerId) !== entry) return;
       const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
       const isScreenAudio =
         ev.track.kind === 'audio' &&
@@ -236,11 +241,15 @@ export class PeerManager {
       }
 
       if (ev.track.kind === 'audio') {
+        if (!entry.audioTransceiver && ev.transceiver) {
+          entry.audioTransceiver = ev.transceiver;
+        }
         this.callbacks.onRemoteAudioTrack?.(peerId, stream);
       }
     };
 
     pc.onicecandidate = (ev) => {
+      if (this.peers.get(peerId) !== entry) return;
       if (ev.candidate) {
         this.callbacks.sendSignal({
           targetId: peerId,
@@ -251,9 +260,13 @@ export class PeerManager {
     };
 
     pc.onnegotiationneeded = async () => {
+      if (this.peers.get(peerId) !== entry || pc.signalingState === 'closed') return;
+      // Avoid unsolicited offers from the polite peer before initial offer/answer completes
+      if (entry.polite && !pc.currentRemoteDescription) return;
       try {
         entry.makingOffer = true;
         await pc.setLocalDescription();
+        if (this.peers.get(peerId) !== entry) return;
         if (pc.localDescription) {
           this.callbacks.sendSignal({
             targetId: peerId,
@@ -269,6 +282,7 @@ export class PeerManager {
     };
 
     pc.onconnectionstatechange = () => {
+      if (this.peers.get(peerId) !== entry) return;
       const state = pc.connectionState;
       this.callbacks.onPeerStateChange?.(peerId, state);
 
@@ -350,28 +364,50 @@ export class PeerManager {
 
     try {
       if (kind === 'offer' && sdp) {
-        const offerCollision = entry.makingOffer || pc.signalingState !== 'stable';
-        if (offerCollision && !entry.polite) {
-          if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-            this.removePeer(fromId);
-            entry = this.createPeer(fromId, peerName);
-            await entry.pc.setRemoteDescription(sdp);
-            await entry.pc.setLocalDescription();
-            if (entry.pc.localDescription) {
-              this.callbacks.sendSignal({
-                targetId: fromId,
-                kind: 'answer',
-                sdp: entry.pc.localDescription.toJSON(),
-              });
-            }
-          }
+        const readyForOffer =
+          !entry.makingOffer &&
+          (pc.signalingState === 'stable' || entry.isSettingRemoteAnswerPending);
+        const offerCollision = !readyForOffer;
+
+        entry.ignoreOffer = !entry.polite && offerCollision;
+        if (entry.ignoreOffer) {
           return;
         }
+        entry.isSettingRemoteAnswerPending = false;
+
         await pc.setRemoteDescription(sdp);
         for (const c of entry.pendingCandidates) {
           await pc.addIceCandidate(c).catch(() => {});
         }
         entry.pendingCandidates = [];
+
+        // Bind the negotiated audio transceiver as bidirectional sendrecv and attach our local
+        // mic track (if enabled) BEFORE generating the answer so both directions work immediately.
+        const screenTrackIds = new Set(
+          this.localScreenStream?.getAudioTracks().map((t) => t.id) ?? [],
+        );
+        const audioTx =
+          entry.audioTransceiver ??
+          pc.getTransceivers().find((t) => {
+            if (t.receiver.track.kind !== 'audio') return false;
+            if (t.sender.track && screenTrackIds.has(t.sender.track.id)) return false;
+            return true;
+          }) ??
+          null;
+        if (audioTx) {
+          entry.audioTransceiver = audioTx;
+          if (audioTx.direction !== 'sendrecv') {
+            try {
+              audioTx.direction = 'sendrecv';
+            } catch {
+              // ignore if browser forbids changing stopped transceiver
+            }
+          }
+          if (this.localAudioTrack && audioTx.sender.track !== this.localAudioTrack) {
+            await audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
+          }
+        }
+
         await pc.setLocalDescription();
         if (pc.localDescription) {
           this.callbacks.sendSignal({
@@ -382,21 +418,33 @@ export class PeerManager {
         }
       } else if (kind === 'answer' && sdp) {
         if (pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription(sdp);
+          entry.ignoreOffer = false;
+          entry.isSettingRemoteAnswerPending = true;
+          try {
+            await pc.setRemoteDescription(sdp);
+          } finally {
+            entry.isSettingRemoteAnswerPending = false;
+          }
           for (const c of entry.pendingCandidates) {
             await pc.addIceCandidate(c).catch(() => {});
           }
           entry.pendingCandidates = [];
         }
       } else if (kind === 'ice' && candidate) {
-        if (pc.remoteDescription) {
-          await pc.addIceCandidate(candidate).catch(() => {});
-        } else {
-          entry.pendingCandidates.push(candidate);
+        try {
+          if (pc.remoteDescription) {
+            await pc.addIceCandidate(candidate);
+          } else {
+            entry.pendingCandidates.push(candidate);
+          }
+        } catch {
+          if (!entry.ignoreOffer) {
+            // ignore stale candidate from superseded offer
+          }
         }
       }
     } catch {
-      // swallow signaling races cleanly
+      // swallow transient signaling races cleanly
     }
   }
 

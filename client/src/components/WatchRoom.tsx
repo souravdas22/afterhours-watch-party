@@ -1453,6 +1453,7 @@ export function WatchRoom({
   );
 
   const handleToggleMic = useCallback(async () => {
+    voiceRef.current.resumePlayback();
     const next = !micEnabled;
     const res = await voiceRef.current.enableMicrophone(next);
     if (!res.ok) {

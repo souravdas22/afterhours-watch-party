@@ -1606,4 +1606,104 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await Promise.all(contexts.map((c) => c.close()));
     }
   });
+
+  test('3-way voice mesh: Host, Guest A, and Guest B can ALL hear each other (all 6 directions)', async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const contexts: BrowserContext[] = [];
+    try {
+      const host = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      const guestA = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      const guestB = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      contexts.push(host.context, guestA.context, guestB.context);
+
+      await host.page.goto('/');
+      await expect(host.page.getByText('Ready')).toBeVisible({ timeout: 10_000 });
+      await host.page.getByLabel('Your name').fill('Host');
+      await host.page.getByRole('button', { name: 'Start Room' }).click();
+      await expect(host.page.getByText('Watching now')).toBeVisible({ timeout: 10_000 });
+      await host.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await host.page.getByRole('button', { name: /Copy invite link/i }).click();
+      const inviteUrl = await host.page.evaluate(() => navigator.clipboard.readText());
+
+      // Join Guest A then Guest B
+      await guestA.page.goto(inviteUrl);
+      await guestA.page.getByLabel('Your name').fill('GuestA');
+      await guestA.page.getByRole('button', { name: 'Join Room' }).click();
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
+
+      await guestB.page.goto(inviteUrl);
+      await guestB.page.getByLabel('Your name').fill('GuestB');
+      await guestB.page.getByRole('button', { name: 'Join Room' }).click();
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
+
+      // Enable mic on all 3 participants
+      for (const [label, p] of [
+        ['Host', host.page],
+        ['GuestA', guestA.page],
+        ['GuestB', guestB.page],
+      ] as const) {
+        await p.getByRole('button', { name: 'Mic Off' }).click();
+        await expect(p.getByRole('button', { name: 'Mic On' })).toBeVisible({ timeout: 8_000 });
+        console.log(`[E2E 3-way voice] ${label} mic enabled`);
+      }
+
+      const inspectMesh = async (page: Page) =>
+        page.evaluate(async () => {
+          const pcs = (window as unknown as { __ahPCs?: RTCPeerConnection[] }).__ahPCs ?? [];
+          const active = pcs.filter((pc) => pc.connectionState !== 'closed');
+          const rows = [];
+          for (const pc of active) {
+            const stats = await pc.getStats();
+            let outPkts = 0;
+            let inPkts = 0;
+            let energy = 0;
+            stats.forEach((r) => {
+              const rec = r as unknown as Record<string, unknown>;
+              if (r.type === 'outbound-rtp' && rec.kind === 'audio') outPkts += Number(rec.packetsSent || 0);
+              if (r.type === 'inbound-rtp' && rec.kind === 'audio') {
+                inPkts += Number(rec.packetsReceived || 0);
+                energy += Number(rec.totalAudioEnergy || 0);
+              }
+            });
+            rows.push({
+              conn: pc.connectionState,
+              sig: pc.signalingState,
+              tx: pc.getTransceivers().map((t) => `${t.mid}:${t.sender.track ? 'trk' : 'no'}:${t.direction}/${t.currentDirection}`),
+              outPkts,
+              inPkts,
+              energy: Number(energy.toFixed(4)),
+            });
+          }
+          const audioEls = Array.from(document.querySelectorAll('audio')).map((a) => ({
+            paused: a.paused,
+            vol: a.volume,
+            muted: a.muted,
+            liveTracks: (a.srcObject as MediaStream | null)?.getAudioTracks().filter((t) => t.readyState === 'live').length ?? 0,
+          }));
+          return { rows, audioEls };
+        });
+
+      await host.page.waitForTimeout(2500);
+      for (const [label, p] of [
+        ['Host', host.page],
+        ['GuestA', guestA.page],
+        ['GuestB', guestB.page],
+      ] as const) {
+        const info = await inspectMesh(p);
+        console.log(`[E2E 3-way voice] ${label}:`, JSON.stringify(info));
+        expect(info.rows.length).toBe(2);
+        expect(info.audioEls.length).toBe(2);
+        for (const row of info.rows) {
+          expect(row.conn).toBe('connected');
+          expect(row.outPkts).toBeGreaterThan(15);
+          expect(row.inPkts).toBeGreaterThan(15);
+          expect(row.energy).toBeGreaterThan(0.01);
+        }
+      }
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+    }
+  });
 });
