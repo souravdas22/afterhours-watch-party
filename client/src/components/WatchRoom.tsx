@@ -37,7 +37,6 @@ import {
 import { DiagnosticsModal } from './DiagnosticsModal';
 import { MoviePickerModal } from './MoviePickerModal';
 import { ParticipantSidebar } from './ParticipantSidebar';
-import { RoomChat } from './RoomChat';
 import { ToastContainer } from './ToastContainer';
 import { VideoStage } from './VideoStage';
 import { VoiceSettingsModal } from './VoiceSettingsModal';
@@ -1743,7 +1742,7 @@ export function WatchRoom({
         {/* Stage column */}
         <main className="flex-1 flex flex-col min-w-0 overflow-y-auto p-3 sm:p-5 lg:p-6 cinema-backdrop">
           <div
-            className={`w-full mx-auto flex-1 flex flex-col justify-start gap-4 ${
+            className={`w-full mx-auto flex-1 flex flex-col justify-center gap-4 ${
               theatreMode ? 'max-w-none' : 'max-w-6xl'
             }`}
           >
@@ -1913,18 +1912,10 @@ export function WatchRoom({
                 )}
               </div>
             </div>
-
-            {/* Room chat (always available below the movie) */}
-            <RoomChat
-              messages={chatMessages}
-              selfId={selfId}
-              disabled={!socketConnected}
-              onSend={handleSendChat}
-            />
           </div>
         </main>
 
-        {/* Desktop collapsible sidebar */}
+        {/* Desktop collapsible sidebar (people + live chat beside the movie) */}
         <ParticipantSidebar
           open={sidebarOpen}
           selfId={selfId}
@@ -1935,6 +1926,9 @@ export function WatchRoom({
           inviteCopied={inviteCopied}
           peerVolumes={peerVolumes}
           localSpeaking={localSpeaking}
+          chatMessages={chatMessages}
+          chatDisabled={!socketConnected}
+          onSendChat={handleSendChat}
           onCopyInvite={() => void handleCopyInvite()}
           onRegenerateInvite={handleRegenerateInvite}
           onKickParticipant={handleKick}
@@ -1946,7 +1940,7 @@ export function WatchRoom({
         />
       </div>
 
-      {/* Mobile slide-over participant drawer */}
+      {/* Mobile slide-over participant & chat drawer */}
       <ParticipantSidebar
         open={mobileDrawerOpen}
         isMobileDrawer
@@ -1958,6 +1952,9 @@ export function WatchRoom({
         inviteCopied={inviteCopied}
         peerVolumes={peerVolumes}
         localSpeaking={localSpeaking}
+        chatMessages={chatMessages}
+        chatDisabled={!socketConnected}
+        onSendChat={handleSendChat}
         onCopyInvite={() => void handleCopyInvite()}
         onRegenerateInvite={handleRegenerateInvite}
         onKickParticipant={handleKick}

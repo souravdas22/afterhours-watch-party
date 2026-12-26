@@ -260,7 +260,9 @@ export class VoiceEngine {
 
   private recomputeAnySpeaking(): void {
     let any = false;
-    for (const mon of this.monitors.values()) {
+    for (const [key, mon] of this.monitors.entries()) {
+      // Only duck movie volume when OTHER participants speak, never on your own mic noise
+      if (key === 'local') continue;
       if (mon.speaking) {
         any = true;
         break;

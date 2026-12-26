@@ -493,12 +493,13 @@ export function VideoStage({
                   type="button"
                   onClick={onToggleMute}
                   className="p-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 transition"
+                  title={ducked && !movieMuted ? 'Lowered while someone speaks' : movieMuted ? 'Unmute movie' : 'Mute movie'}
                   aria-label={movieMuted ? 'Unmute movie' : 'Mute movie'}
                 >
                   {movieMuted || movieVolume === 0 ? (
                     <VolumeX className="w-4 h-4 text-rose-400" />
                   ) : (
-                    <Volume2 className="w-4 h-4" />
+                    <Volume2 className={`w-4 h-4 transition-colors ${ducked ? 'text-purple-300' : ''}`} />
                   )}
                 </button>
                 <input
@@ -511,11 +512,6 @@ export function VideoStage({
                   className="cinema-slider hidden sm:block w-16 md:w-24"
                   aria-label="Movie volume"
                 />
-                {ducked && (
-                  <span className="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200">
-                    Ducked
-                  </span>
-                )}
               </div>
 
               {/* Timestamp */}

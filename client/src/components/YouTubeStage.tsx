@@ -302,9 +302,14 @@ export function YouTubeStage({
             type="button"
             onClick={onToggleMute}
             className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition"
+            title={ducked && !muted ? 'Lowered while someone speaks' : muted ? 'Unmute video' : 'Mute video'}
             aria-label={muted ? 'Unmute video' : 'Mute video'}
           >
-            {muted || volume === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
+            {muted || volume === 0 ? (
+              <VolumeX className="w-4 h-4 text-rose-400" />
+            ) : (
+              <Volume2 className={`w-4 h-4 transition-colors ${ducked ? 'text-purple-300' : ''}`} />
+            )}
           </button>
           <input
             type="range"
@@ -316,11 +321,6 @@ export function YouTubeStage({
             className="cinema-slider w-16"
             aria-label="Video volume"
           />
-          {ducked && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200">
-              Ducked
-            </span>
-          )}
         </div>
 
         <button
