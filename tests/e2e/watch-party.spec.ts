@@ -320,7 +320,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
 
       // 9. Host generates and selects a real local WebM movie (P2P streaming test)
       const videoBytes = await generateTestWebM(host.page, 3500);
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'afterhours-test.webm',
         mimeType: 'video/webm',
@@ -446,7 +446,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       );
       const rawWebm = await generateTestWebM(host.page, 16_000);
       const seekableWebm = remuxWebmSeekable(Uint8Array.from(rawWebm), ffmpegBin!);
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'reconnect-sample.webm',
         mimeType: 'video/webm',
@@ -696,7 +696,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
 
       // Load a short movie so we can verify actual movie audio ducking & restoration on Guest 1
       const shortWebm = await generateTestWebM(host.page, 3_000);
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'ducking-sample.webm',
         mimeType: 'video/webm',
@@ -857,7 +857,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       // 2. Host selects a 14s seekable VP9 WebM
       const rawWebm = await generateTestWebM(host.page, 14_000);
       const seekableWebm = remuxWebmSeekable(Uint8Array.from(rawWebm), ffmpegBin!);
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'sync-test-14s.webm',
         mimeType: 'video/webm',
@@ -1075,7 +1075,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
 
       const rawVp8 = await generateTestWebM(host.page, 10_000, true);
       const copyRemuxedVp8 = remuxCopyOnly(Uint8Array.from(rawVp8), ffmpegBin!);
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'vp8-copy-remux.webm',
         mimeType: 'video/webm',
@@ -1179,7 +1179,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       }
 
       // 2. Load movie and start playback across all 3 viewers
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'buffer-test.webm',
         mimeType: 'video/webm',
@@ -1385,7 +1385,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 15_000 });
 
       // 3. Load valid sample movie + SRT subtitle
-      await host.page.getByRole('button', { name: /Pick a movie/i }).click();
+      await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'movie-one.webm',
         mimeType: 'video/webm',
@@ -1427,6 +1427,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await expect(guest1.page.getByText('bad.webm')).toHaveCount(0);
 
       // 5. M3: Replace with valid movie-two.webm -> old SRT caption MUST disappear on all 3 screens
+      console.log('[E2E QA] step 5: changing to movie-two');
       await host.page.getByRole('button', { name: /Change movie/i }).click();
       await host.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'movie-two.webm',
@@ -1441,17 +1442,22 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
           timeout: 15_000,
         });
       }
-      await host.page.locator('video').hover({ force: true });
-      await host.page.getByRole('button', { name: 'Play' }).click();
+      console.log('[E2E QA] step 5: clicking play on movie-two');
+      await host.page.locator('video').hover({ force: true, timeout: 10_000 });
+      await host.page.getByRole('button', { name: 'Play' }).click({ timeout: 10_000 });
+      console.log('[E2E QA] step 5: waiting for host currentTime >= 1.5');
       await host.page.waitForFunction(() => (document.querySelector('video')?.currentTime ?? 0) >= 1.5, null, {
         timeout: 10_000,
       });
+      console.log('[E2E QA] step 5: checking caption cleared');
       for (const p of [host.page, guest1.page, freshCtx.page]) {
         await expect(p.getByText('QA_FIRST_MOVIE_CAPTION')).toHaveCount(0);
       }
 
       // 6. H3: Host refresh while playing -> everyone pauses & sees reselect prompt; matching file restores position!
-      await host.page.reload({ waitUntil: 'domcontentloaded' });
+      console.log('[E2E QA] step 6: reloading host page...');
+      await host.page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
+      console.log('[E2E QA] step 6: host reloaded');
       await expect(host.page.getByText(/Pick your movie file again/i)).toBeVisible({ timeout: 15_000 });
       await expect(guest1.page.getByText(/Waiting for the host to pick the file again/i)).toBeVisible({
         timeout: 15_000,
