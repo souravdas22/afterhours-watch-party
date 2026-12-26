@@ -567,4 +567,44 @@ describe('RoomStore', () => {
     // Source-owning guest can also mark their own movie ended
     expect(store.applyPlaybackCommand('s-g1-2', { action: 'ended' }, 3000).ok).toBe(true);
   });
+
+  it('stores bounded in-memory room chat messages and rejects outsiders', () => {
+    const store = makeStore();
+    const created = store.createRoom('Host', 's-host', 1000);
+    expect(store.addChatMessage('s-outsider', 'hi', 1100).ok).toBe(false);
+
+    for (let i = 1; i <= 105; i++) {
+      const res = store.addChatMessage('s-host', `msg-${i}`, 1100 + i);
+      expect(res.ok).toBe(true);
+    }
+
+    const snap = store.buildSnapshot(created.room, 2000, 'guest');
+    expect(snap.chatMessages?.length).toBe(100);
+    expect(snap.chatMessages?.[0].text).toBe('msg-6');
+    expect(snap.chatMessages?.[99].text).toBe('msg-105');
+  });
+
+  it('allows unlimited participants when maxParticipants is 0', () => {
+    const unlimited = new RoomStore({
+      maxParticipants: 0,
+      roomTtlMs: 60_000,
+      hostReconnectGraceMs: 10_000,
+      publicUrl: null,
+      iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }],
+    });
+    const created = unlimited.createRoom('Host', 's-host', 1000);
+    for (let i = 1; i <= 5; i++) {
+      const joined = unlimited.joinRoom({
+        roomId: created.room.roomId,
+        name: `Guest${i}`,
+        socketId: `s-g${i}`,
+        inviteToken: created.inviteToken,
+        now: 1000 + i * 10,
+      });
+      expect(joined.ok).toBe(true);
+    }
+    const snap = unlimited.buildSnapshot(created.room, 2000, 'host');
+    expect(snap.maxParticipants).toBe(0);
+    expect(snap.participants.filter((p) => p.connected).length).toBe(6);
+  });
 });

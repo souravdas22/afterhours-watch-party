@@ -39,7 +39,10 @@ function normalizeUrl(raw: string | undefined): string | null {
 export function loadConfig(): ServerConfig {
   const port = Math.min(65535, Math.max(1, Number(process.env.PORT) || 3000));
   const host = (process.env.HOST || '127.0.0.1').trim();
-  const maxParticipants = Math.min(3, Math.max(2, Number(process.env.MAX_PARTICIPANTS) || 3));
+  const rawMax = Number(process.env.MAX_PARTICIPANTS);
+  // 0 (the default) means no participant limit; positive values >= 2 enforce an explicit cap.
+  const maxParticipants =
+    Number.isFinite(rawMax) && rawMax >= 2 ? Math.floor(rawMax) : 0;
   const roomTtlMinutes = Math.max(10, Number(process.env.ROOM_TTL_MINUTES) || 360);
   const hostGraceSeconds = Math.max(15, Number(process.env.HOST_RECONNECT_GRACE_SECONDS) || 120);
 

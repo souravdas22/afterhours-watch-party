@@ -88,6 +88,15 @@ export interface PlaybackState {
     | null;
 }
 
+export interface ChatMessage {
+  id: string;
+  senderId: string;
+  senderName: string;
+  avatarColor: string;
+  text: string;
+  sentAt: number;
+}
+
 export interface RoomSnapshot {
   roomId: string;
   /** Only included in host snapshots; never sent to guests */
@@ -99,6 +108,7 @@ export interface RoomSnapshot {
   sourceOwnerId?: string | null;
   playback: PlaybackState;
   participants: ParticipantPublic[];
+  chatMessages?: ChatMessage[];
   hostConnected: boolean;
   /** True only when the connected host currently has the matching local movie file selected */
   hostSourceAvailable: boolean;
@@ -234,6 +244,8 @@ export const MAX_CONTROL_MESSAGE_BYTES = 1024 * 1024; // 1 MiB
 export const MAX_SUBTITLE_CUES = 20_000;
 export const MAX_SUBTITLE_TEXT_LEN = 512;
 export const MAX_DISPLAY_NAME_LENGTH = 32;
+export const MAX_CHAT_MESSAGE_LENGTH = 500;
+export const MAX_CHAT_HISTORY = 100;
 export const SCHEDULED_START_DELAY_MS = 650;
 
 export function getEffectivePosition(playback: PlaybackState, nowServerTime: number): number {

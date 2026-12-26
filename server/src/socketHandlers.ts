@@ -9,6 +9,7 @@ import {
   RateLimiter,
   isValidId,
   sanitizeDisplayName,
+  validateChatMessage,
   validateClientStatus,
   validateMovieMetadata,
   validatePlaybackCommand,
@@ -383,6 +384,32 @@ export function attachSocketHandlers(io: Server, store: RoomStore): () => void {
         candidate: signal.candidate,
       });
     });
+
+    socket.on(
+      'chat:send',
+      (
+        payload: unknown,
+        ack?: (res: AckResponse<{ ok: true; message: import('../../shared/protocol.js').ChatMessage }>) => void,
+      ) => {
+        if (!limiter.allow(rateKey('chat'), 12, 10_000)) {
+          ack?.({ ok: false, error: 'You’re sending messages too fast. Wait a moment.', code: 'RATE_LIMITED' });
+          return;
+        }
+        const raw = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+        const text = validateChatMessage(raw.text);
+        if (!text) {
+          ack?.({ ok: false, error: 'Type a message first.', code: 'INVALID_PAYLOAD' });
+          return;
+        }
+        const res = store.addChatMessage(socket.id, text);
+        if (!res.ok) {
+          ack?.(res);
+          return;
+        }
+        io.to(res.room.roomId).emit('chat:message', res.message);
+        ack?.({ ok: true, message: res.message });
+      },
+    );
 
     socket.on('disconnect', () => {
       const res = store.disconnectSocket(socket.id);

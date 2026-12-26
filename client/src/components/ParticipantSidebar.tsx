@@ -54,7 +54,8 @@ export function ParticipantSidebar({
   if (!open) return null;
 
   const connectedCount = participants.filter((p) => p.connected).length;
-  const openSlots = Math.max(0, maxParticipants - connectedCount);
+  const hasLimit = maxParticipants > 0;
+  const openSlots = hasLimit ? Math.max(0, maxParticipants - connectedCount) : 1;
 
   const content = (
     <aside className="flex flex-col h-full bg-[#0d0d12]/95 border-l border-white/8 w-full sm:w-80 shrink-0 select-none">
@@ -63,7 +64,7 @@ export function ParticipantSidebar({
         <div>
           <h2 className="text-sm font-semibold text-white">Watching now</h2>
           <p className="text-[11px] text-zinc-500">
-            {connectedCount} / {maxParticipants} here
+            {hasLimit ? `${connectedCount} / ${maxParticipants} here` : `${connectedCount} here`}
           </p>
         </div>
         <button
@@ -248,7 +249,9 @@ export function ParticipantSidebar({
               +
             </div>
             <div className="text-xs">
-              <div className="text-zinc-400 font-medium">Empty seat</div>
+              <div className="text-zinc-400 font-medium">
+                {hasLimit ? 'Empty seat' : 'Invite more friends'}
+              </div>
               <div>Send the invite link to a friend</div>
             </div>
           </div>
@@ -257,6 +260,7 @@ export function ParticipantSidebar({
 
       <div className="px-4 py-3 border-t border-white/6 text-[11px] text-zinc-500 leading-relaxed">
         Voice keeps working even while paused. Everyone adjusts volume for themselves.
+        {!hasLimit && ' More people in the room means more upload speed needed.'}
       </div>
     </aside>
   );

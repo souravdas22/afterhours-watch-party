@@ -113,7 +113,7 @@ export function LandingPage({
         <section className="lg:col-span-7 space-y-6">
           <div className="inline-flex items-center gap-2 rounded-full border border-orange-500/25 bg-orange-500/10 px-3 py-1 text-xs font-medium text-orange-300">
             <Lock className="w-3.5 h-3.5" />
-            <span>For you and two friends</span>
+            <span>Private watch room</span>
           </div>
 
           <h1 className="font-display text-5xl sm:text-6xl lg:text-7xl leading-[1.02] tracking-tight text-white">
@@ -124,8 +124,8 @@ export function LandingPage({
           </h1>
 
           <p className="text-base sm:text-lg text-zinc-400 max-w-xl leading-relaxed">
-            Pick a video from your laptop and share a link with two friends. You all watch at the
-            same time and talk over voice—no uploads, no accounts.
+            Pick a video from your laptop, paste a YouTube link, or share your screen. Watch
+            together and chat over voice or text—no uploads, no accounts.
           </p>
 
           <div className="grid sm:grid-cols-3 gap-3 pt-2 max-w-xl">
@@ -251,7 +251,7 @@ export function LandingPage({
 
             <div className="mt-5 pt-4 border-t border-white/5 flex items-center justify-between text-xs text-zinc-500">
               <span className="flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5" /> Up to 3 people
+                <Users className="w-3.5 h-3.5" /> No room limit
               </span>
               <span className="flex items-center gap-1.5">
                 <Wifi className="w-3.5 h-3.5" /> Stays private
@@ -260,7 +260,7 @@ export function LandingPage({
           </div>
 
           <p className="mt-4 text-center text-xs text-zinc-500 px-2">
-            Good to know: bigger movie files need faster upload on the host’s Wi-Fi.
+            Good to know: bigger files and more viewers need faster upload on the sharer’s Wi-Fi.
           </p>
         </section>
       </main>

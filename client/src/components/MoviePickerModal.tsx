@@ -29,7 +29,7 @@ interface Props {
   initialTab?: PickerTab;
   onSelectFile: (file: File) => void;
   onSelectYouTube: (videoId: string, title?: string) => void;
-  onStartScreenShare: () => void;
+  onStartScreenShare: (includeAudio?: boolean) => void;
   onStopScreenShare: () => void;
   onSelectSubtitle: (file: File) => void;
   onClose: () => void;
@@ -57,6 +57,7 @@ export function MoviePickerModal({
   const [dragging, setDragging] = useState(false);
   const [ytInput, setYtInput] = useState('');
   const [ytError, setYtError] = useState<string | null>(null);
+  const [includeScreenAudio, setIncludeScreenAudio] = useState(true);
 
   useEffect(() => {
     if (open) {
@@ -374,8 +375,26 @@ export function MoviePickerModal({
               <p className="text-xs text-zinc-400 leading-relaxed max-w-sm mx-auto">
                 Great for watching a browser tab or showing something live. For movie files, the{' '}
                 <strong className="text-zinc-200">Movie file</strong> tab gives sharper quality.
-                Check “Share tab audio” in your browser picker if you want sound too.
               </p>
+
+              <label className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2 text-xs text-zinc-200 cursor-pointer select-none mx-auto">
+                <input
+                  type="checkbox"
+                  checked={includeScreenAudio}
+                  onChange={(e) => setIncludeScreenAudio(e.target.checked)}
+                  className="accent-orange-500 w-3.5 h-3.5"
+                />
+                <span>Share device / tab audio</span>
+              </label>
+
+              {includeScreenAudio && (
+                <p className="text-[11px] text-zinc-500 leading-relaxed max-w-sm mx-auto">
+                  In Chrome or Edge, check <strong className="text-zinc-300">Also share system audio</strong>{' '}
+                  for your whole screen or <strong className="text-zinc-300">Also share tab audio</strong>{' '}
+                  for a single tab. (Window sharing doesn’t carry sound.)
+                </p>
+              )}
+
               <div className="pt-1 flex items-center justify-center gap-2">
                 {screenSharingActive ? (
                   <button
@@ -392,7 +411,7 @@ export function MoviePickerModal({
                   <button
                     type="button"
                     onClick={() => {
-                      onStartScreenShare();
+                      onStartScreenShare(includeScreenAudio);
                       onClose();
                     }}
                     className="inline-flex items-center gap-1.5 text-xs font-semibold bg-gradient-to-r from-purple-500 to-orange-500 hover:from-purple-400 hover:to-orange-400 text-white rounded-xl px-5 py-2.5 transition"

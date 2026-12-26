@@ -1,4 +1,4 @@
-import { MAX_DISPLAY_NAME_LENGTH } from '../../shared/protocol.js';
+import { MAX_CHAT_MESSAGE_LENGTH, MAX_DISPLAY_NAME_LENGTH } from '../../shared/protocol.js';
 import type {
   ClientStatusPayload,
   MovieMetadata,
@@ -14,6 +14,17 @@ export function sanitizeDisplayName(raw: unknown): string {
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.slice(0, MAX_DISPLAY_NAME_LENGTH);
+}
+
+export function validateChatMessage(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!cleaned) return null;
+  return cleaned.slice(0, MAX_CHAT_MESSAGE_LENGTH);
 }
 
 export function isValidId(raw: unknown, minLen = 6, maxLen = 128): raw is string {

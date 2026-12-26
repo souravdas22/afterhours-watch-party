@@ -24,6 +24,7 @@ import { parseSubtitles } from '../lib/subtitles';
 import { DEFAULT_VOICE_SETTINGS, VoiceEngine } from '../lib/voiceEngine';
 import {
   getEffectivePosition,
+  type ChatMessage,
   type MediaControlMessage,
   type MovieMetadata,
   type ParticipantRole,
@@ -36,6 +37,7 @@ import {
 import { DiagnosticsModal } from './DiagnosticsModal';
 import { MoviePickerModal } from './MoviePickerModal';
 import { ParticipantSidebar } from './ParticipantSidebar';
+import { RoomChat } from './RoomChat';
 import { ToastContainer } from './ToastContainer';
 import { VideoStage } from './VideoStage';
 import { VoiceSettingsModal } from './VoiceSettingsModal';
@@ -88,6 +90,7 @@ export function WatchRoom({
   const [moviePickerError, setMoviePickerError] = useState<string | null>(null);
   const [hostHasLocalFile, setHostHasLocalFile] = useState(false);
   const [screenSharingActive, setScreenSharingActive] = useState(false);
+  const [screenShareHasAudio, setScreenShareHasAudio] = useState(false);
 
   // Personal audio state (never synced across participants)
   const [movieVolume, setMovieVolume] = useState(0.9);
@@ -107,6 +110,11 @@ export function WatchRoom({
     subtitleBinding && snapshot.movie && subtitleBinding.fileId === snapshot.movie.fileId
       ? subtitleBinding.track
       : null;
+
+  // Room chat (in-memory, synced across all members and reconnects)
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(
+    initialSnapshot.chatMessages ?? [],
+  );
 
   // Toasts
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -265,6 +273,7 @@ export function WatchRoom({
       screenStreamRef.current = null;
     }
     setScreenSharingActive(false);
+    setScreenShareHasAudio(false);
     if (notifyPeers) {
       peerManagerRef.current?.setScreenStream(null);
     }
@@ -514,6 +523,9 @@ export function WatchRoom({
       const wasReconnecting = pendingReconnectSyncRef.current;
       snapshotRef.current = next;
       setSnapshot(next);
+      if (next.chatMessages) {
+        setChatMessages(next.chatMessages);
+      }
       peerManager.configure(selfId, next.iceServers);
 
       // Clear subtitles, delay, and stale local sources whenever the active movie changes
@@ -616,6 +628,9 @@ export function WatchRoom({
     const onReplaced = (ev: { reason?: string }) => {
       onLeave(ev.reason || 'Session opened in another tab.');
     };
+    const onChatMessage = (msg: ChatMessage) => {
+      setChatMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
@@ -628,6 +643,7 @@ export function WatchRoom({
     socket.on('room:closed', onClosed);
     socket.on('room:kicked', onKicked);
     socket.on('room:replaced', onReplaced);
+    socket.on('chat:message', onChatMessage);
 
     // Notify existing room peers that this tab's signaling listener is now mounted
     if (socket.connected) {
@@ -652,6 +668,7 @@ export function WatchRoom({
       socket.off('room:closed', onClosed);
       socket.off('room:kicked', onKicked);
       socket.off('room:replaced', onReplaced);
+      socket.off('chat:message', onChatMessage);
 
       peerManager.dispose();
       fileSenderRef.current.dispose();
@@ -1253,7 +1270,7 @@ export function WatchRoom({
     }
   }, [pushToast, selfId, socket, stopLocalScreenTracks]);
 
-  const handleStartScreenShare = useCallback(async () => {
+  const handleStartScreenShare = useCallback(async (includeAudio = true) => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       pushToast('error', 'Screen sharing isn’t supported in this browser. Try Chrome or Edge.');
       return;
@@ -1261,10 +1278,18 @@ export function WatchRoom({
 
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: 30 },
-        audio: true,
-      });
+      const displayOptions = includeAudio
+        ? ({
+            video: { frameRate: 30 },
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            },
+            systemAudio: 'include',
+          } as DisplayMediaStreamOptions)
+        : { video: { frameRate: 30 }, audio: false };
+      stream = await navigator.mediaDevices.getDisplayMedia(displayOptions);
     } catch (err) {
       if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
         return;
@@ -1314,8 +1339,10 @@ export function WatchRoom({
       });
     }
 
+    const hasAudioTrack = stream.getAudioTracks().length > 0;
     screenStreamRef.current = stream;
     setScreenSharingActive(true);
+    setScreenShareHasAudio(hasAudioTrack);
     setMediaError(null);
     setMediaErrorKind(null);
 
@@ -1332,7 +1359,14 @@ export function WatchRoom({
       videoRef.current.muted = true;
       void videoRef.current.play().catch(() => {});
     }
-    pushToast('success', 'Sharing your screen.');
+    if (includeAudio && !hasAudioTrack) {
+      pushToast(
+        'warning',
+        'Sharing video only. Next time, check “Also share system audio” or “Also share tab audio” in the picker.',
+      );
+    } else {
+      pushToast('success', hasAudioTrack ? 'Sharing your screen with sound.' : 'Sharing your screen.');
+    }
   }, [handleStopScreenShare, pushToast, socket, stopLocalScreenTracks]);
 
   const handleCast = useCallback(async () => {
@@ -1487,6 +1521,36 @@ export function WatchRoom({
     [pushToast, socket],
   );
 
+  const handleSendChat = useCallback(
+    async (text: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!socket.connected) {
+        pushToast('warning', 'Wait until you’re reconnected to send a message.');
+        return { ok: false, error: 'Disconnected' };
+      }
+      const res = await new Promise<{ ok: boolean; message?: ChatMessage; error?: string }>(
+        (resolve) => {
+          socket.emit(
+            'chat:send',
+            { text },
+            (ack?: { ok: boolean; message?: ChatMessage; error?: string }) => {
+              resolve(ack ?? { ok: false, error: 'Message didn’t send. Try again.' });
+            },
+          );
+        },
+      );
+      if (!res.ok) {
+        pushToast('error', res.error || 'Couldn’t send message.');
+        return { ok: false, error: res.error };
+      }
+      if (res.message) {
+        const sentMsg = res.message;
+        setChatMessages((prev) => (prev.some((m) => m.id === sentMsg.id) ? prev : [...prev, sentMsg]));
+      }
+      return { ok: true };
+    },
+    [pushToast, socket],
+  );
+
   const handleLeave = useCallback(() => {
     socket.emit('room:leave');
     onLeave();
@@ -1637,7 +1701,9 @@ export function WatchRoom({
           >
             <Users className="w-4 h-4" />
             <span className="font-mono-num hidden sm:inline">
-              {snapshot.participants.filter((p) => p.connected).length}/{snapshot.maxParticipants}
+              {snapshot.maxParticipants > 0
+                ? `${snapshot.participants.filter((p) => p.connected).length}/${snapshot.maxParticipants}`
+                : snapshot.participants.filter((p) => p.connected).length}
             </span>
           </button>
 
@@ -1658,7 +1724,7 @@ export function WatchRoom({
         {/* Stage column */}
         <main className="flex-1 flex flex-col min-w-0 overflow-y-auto p-3 sm:p-5 lg:p-6 cinema-backdrop">
           <div
-            className={`w-full mx-auto flex-1 flex flex-col justify-center gap-4 ${
+            className={`w-full mx-auto flex-1 flex flex-col justify-start gap-4 ${
               theatreMode ? 'max-w-none' : 'max-w-6xl'
             }`}
           >
@@ -1745,8 +1811,9 @@ export function WatchRoom({
                 onToggleMute={() => setMovieMuted((m) => !m)}
                 onOpenMoviePicker={() => openMoviePicker('file')}
                 onOpenYouTubePicker={() => openMoviePicker('youtube')}
-                onStartScreenShare={() => void handleStartScreenShare()}
+                onStartScreenShare={() => openMoviePicker('screen')}
                 onStopScreenShare={isSourceOwner ? handleStopScreenShare : undefined}
+                screenShareHasAudio={screenShareHasAudio}
                 onCast={() => void handleCast()}
                 onToggleSubtitles={() => setSubtitlesEnabled((s) => !s)}
                 onSubtitleDelayChange={(d) => setSubtitleDelaySec((cur) => Number((cur + d).toFixed(1)))}
@@ -1818,6 +1885,14 @@ export function WatchRoom({
                 )}
               </div>
             </div>
+
+            {/* Room chat (always available below the movie) */}
+            <RoomChat
+              messages={chatMessages}
+              selfId={selfId}
+              disabled={!socketConnected}
+              onSend={handleSendChat}
+            />
           </div>
         </main>
 
@@ -1882,7 +1957,7 @@ export function WatchRoom({
         screenSharingActive={screenSharingActive}
         onSelectFile={(f) => void handleSelectMovieFile(f)}
         onSelectYouTube={(id) => void handleSelectYouTube(id)}
-        onStartScreenShare={() => void handleStartScreenShare()}
+        onStartScreenShare={(includeAudio) => void handleStartScreenShare(includeAudio)}
         onStopScreenShare={handleStopScreenShare}
         onSelectSubtitle={(f) => void handleSelectSubtitle(f)}
         onClose={() => {

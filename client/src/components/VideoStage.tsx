@@ -56,6 +56,7 @@ interface Props {
   onOpenYouTubePicker?: () => void;
   onStartScreenShare?: () => void;
   onStopScreenShare?: () => void;
+  screenShareHasAudio?: boolean;
   onCast?: () => void;
   onToggleSubtitles: () => void;
   onSubtitleDelayChange: (delta: number) => void;
@@ -95,6 +96,7 @@ export function VideoStage({
   onOpenYouTubePicker,
   onStartScreenShare,
   onStopScreenShare,
+  screenShareHasAudio,
   onCast,
   onToggleSubtitles,
   onSubtitleDelayChange,
@@ -380,6 +382,17 @@ export function VideoStage({
           <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-lg">
             <MonitorUp className="w-3 h-3" /> Live screen
           </span>
+          {ownsSource && screenShareHasAudio !== undefined && (
+            <span
+              className={`rounded-full px-2.5 py-1 text-[11px] font-medium border ${
+                screenShareHasAudio
+                  ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
+                  : 'bg-black/70 border-white/15 text-zinc-300'
+              }`}
+            >
+              {screenShareHasAudio ? 'Sound on' : 'Video only'}
+            </span>
+          )}
           {ownsSource && onStopScreenShare && (
             <button
               type="button"

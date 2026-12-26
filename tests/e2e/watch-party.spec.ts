@@ -296,18 +296,22 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       // Verify mobile participant drawer opens and shows all 3 viewers
       await guest2.page.getByRole('button', { name: 'Toggle participants sidebar' }).click();
       await expect(
-        guest2.page.getByRole('complementary').getByText('3 / 3 here'),
+        guest2.page.getByRole('complementary').getByText('3 here'),
       ).toBeVisible({ timeout: 10_000 });
       await guest2.page.getByRole('complementary').getByRole('button', { name: 'Close sidebar' }).click();
 
-      // 5. Fourth participant is rejected
+      // 5. Fourth participant can also join (no default room limit)
       await intruder.page.goto(inviteUrl);
       await intruder.page.getByLabel('Your name').fill('Fourth');
       await intruder.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(intruder.page.getByText(/room is full/i)).toBeVisible({ timeout: 8_000 });
+      await expect(host.page.getByText('4 here')).toBeVisible({ timeout: 10_000 });
+
+      // Remove Fourth so remaining checks exercise the 3-viewer group cleanly
+      await host.page.getByRole('button', { name: 'Remove Fourth' }).click();
+      await expect(intruder.page.getByText(/removed from the room/i)).toBeVisible({ timeout: 8_000 });
 
       // 6. Verify host sees all 3 viewers connected
-      await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 10_000 });
 
       // 7. Verify guest also has source picker controls (anyone in room can share)
       await expect(guest1.page.getByRole('button', { name: /Pick a movie/i }).first()).toBeVisible();
@@ -385,7 +389,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await expect(guest1.page.getByRole('button', { name: 'Join Room' })).toBeVisible({
         timeout: 8_000,
       });
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 8_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 8_000 });
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
     }
@@ -436,7 +440,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await guest1.page.goto(inviteUrl);
       await guest1.page.getByLabel('Your name').fill('Bob');
       await guest1.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
 
       // 3. Host generates a real 16s WebM video and remuxes for seekable Duration + Cues
       const ffmpegBin = findFfmpegBinary();
@@ -513,7 +517,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await expect(guest1.page.getByText('Reconnecting', { exact: true })).toBeHidden({
         timeout: 15_000,
       });
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 15_000 });
 
       // Assert Guest 1 is playing and synced near Host's live position (NOT reset to 0)
       await expect
@@ -589,7 +593,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       // Simulate hard refresh after dropped connection
       await guest1.page.reload({ waitUntil: 'domcontentloaded' });
       await expect(guest1.page.getByText('reconnect-sample.webm').first()).toBeVisible({ timeout: 15_000 });
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 15_000 });
 
       // Assert returning Guest 1 seeks to the Host's paused timestamp (NOT 0:00!)
       let lastReloadState: { time: number; paused: boolean; ready: number; src: string | null; err: number | null } | null = null;
@@ -692,7 +696,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await guest1.page.goto(inviteUrl);
       await guest1.page.getByLabel('Your name').fill('Voice Guest');
       await guest1.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
 
       // Load a short movie so we can verify actual movie audio ducking & restoration on Guest 1
       const shortWebm = await generateTestWebM(host.page, 3_000);
@@ -852,7 +856,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
         await g.page.getByLabel('Your name').fill(name);
         await g.page.getByRole('button', { name: 'Join Room' }).click();
       }
-      await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
 
       // 2. Host selects a 14s seekable VP9 WebM
       const rawWebm = await generateTestWebM(host.page, 14_000);
@@ -1008,7 +1012,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       // 7. Host kicks Guest 2 -> Guest 2 sees removal message & closes its RTCPeerConnections and video
       await host.page.getByRole('button', { name: 'Remove Guest2' }).click();
       await expect(guest2.page.getByText(/removed from the room/i)).toBeVisible({ timeout: 10_000 });
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
       const guest2Cleanup = await guest2.page.evaluate(() => {
         const pcs = (window as unknown as { __ahPCs?: RTCPeerConnection[] }).__ahPCs ?? [];
         return {
@@ -1071,7 +1075,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await guest1.page.goto(inviteUrl);
       await guest1.page.getByLabel('Your name').fill('VP8 Guest');
       await guest1.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
 
       const rawVp8 = await generateTestWebM(host.page, 10_000, true);
       const copyRemuxedVp8 = remuxCopyOnly(Uint8Array.from(rawVp8), ffmpegBin!);
@@ -1170,7 +1174,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
         await g.page.getByLabel('Your name').fill(name);
         await g.page.getByRole('button', { name: 'Join Room' }).click();
       }
-      await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
 
       if (movieBuffer.length === 0) {
         const ffmpegBin = findFfmpegBinary()!;
@@ -1358,7 +1362,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
         await g.page.getByLabel('Your name').fill(name);
         await g.page.getByRole('button', { name: 'Join Room' }).click();
       }
-      await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
 
       // Guest UI must NOT render invite copy button / token
       await expect(guest1.page.getByRole('button', { name: /Copy invite link/i })).toHaveCount(0);
@@ -1366,7 +1370,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       // 2. H2: Kick Guest 2 -> original invite fails in fresh context, new rotated link works
       await host.page.getByRole('button', { name: 'Remove QA Guest2' }).click();
       await expect(guest2.page.getByText(/removed from the room/i)).toBeVisible({ timeout: 10_000 });
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
 
       await freshCtx.page.goto(originalInviteUrl);
       await freshCtx.page.getByLabel('Your name').fill('Sneaky');
@@ -1382,7 +1386,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await freshCtx.page.goto(rotatedInviteUrl);
       await freshCtx.page.getByLabel('Your name').fill('QA Guest3');
       await freshCtx.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(host.page.getByText('3 / 3 here')).toBeVisible({ timeout: 15_000 });
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
 
       // 3. Load valid sample movie + SRT subtitle
       await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
@@ -1516,13 +1520,22 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await guest.page.goto(inviteUrl);
       await guest.page.getByLabel('Your name').fill('Guest');
       await guest.page.getByRole('button', { name: 'Join Room' }).click();
-      await expect(host.page.getByText('2 / 3 here')).toBeVisible({ timeout: 10_000 });
+      await expect(host.page.getByText('2 here')).toBeVisible({ timeout: 10_000 });
 
       // 1. Verify empty stage shows Pick a movie, YouTube, and Share screen directly for BOTH host and guest
       for (const p of [host.page, guest.page]) {
         await expect(p.getByRole('button', { name: 'YouTube' })).toBeVisible();
         await expect(p.getByRole('button', { name: 'Share screen' })).toBeVisible();
+        await expect(p.getByLabel('Room chat')).toBeVisible();
       }
+
+      // Room chat works anytime (before picking a movie, on YouTube, and during movie playback)
+      await host.page.getByLabel('Chat message').fill('Grabbing popcorn');
+      await host.page.getByRole('button', { name: 'Send message' }).click();
+      await expect(guest.page.getByText('Grabbing popcorn')).toBeVisible({ timeout: 5_000 });
+      await guest.page.getByLabel('Chat message').fill('Ready to watch!');
+      await guest.page.getByRole('button', { name: 'Send message' }).click();
+      await expect(host.page.getByText('Ready to watch!')).toBeVisible({ timeout: 5_000 });
 
       // Open picker and verify all 3 source tabs
       await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
@@ -1530,8 +1543,9 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await expect(host.page.getByRole('tab', { name: 'YouTube' })).toBeVisible();
       await expect(host.page.getByRole('tab', { name: 'Screen share' })).toBeVisible();
 
-      // 2. Screen share tab shows Share screen CTA
+      // 2. Screen share tab shows device/tab audio option and Share screen CTA
       await host.page.getByRole('tab', { name: 'Screen share' }).click();
+      await expect(host.page.getByText('Share device / tab audio')).toBeVisible();
       await expect(host.page.getByRole('button', { name: 'Share screen' }).last()).toBeVisible();
 
       // 3. YouTube tab rejects invalid link, accepts valid link and syncs room to YouTube mode

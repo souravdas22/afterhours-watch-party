@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import {
+  MAX_CHAT_HISTORY,
   SCHEDULED_START_DELAY_MS,
   getEffectivePosition,
 } from '../../shared/protocol.js';
 import type {
+  ChatMessage,
   ClientStatusPayload,
   ErrorResponse,
   IceServerConfig,
@@ -29,6 +31,7 @@ export interface InternalRoom {
   inviteToken: string;
   hostId: string;
   participants: Map<string, InternalParticipant>;
+  chatMessages: ChatMessage[];
   movie: MovieMetadata | null;
   sourceOwnerId: string | null;
   hostSourceAvailable: boolean;
@@ -138,6 +141,7 @@ export class RoomStore {
       inviteToken,
       hostId,
       participants: new Map([[hostId, host]]),
+      chatMessages: [],
       movie: null,
       sourceOwnerId: null,
       hostSourceAvailable: false,
@@ -293,9 +297,9 @@ export class RoomStore {
             };
           }
 
-          // Enforce 3-person capacity when a DISCONNECTED guest tries to return after someone else took their seat.
+          // Enforce room capacity when configured (maxParticipants > 0) and a DISCONNECTED guest returns after someone took their seat.
           // Duplicate-tab replacement for an already-connected guest does not count as a second person.
-          if (participant.role === 'guest' && !participant.connected) {
+          if (this.options.maxParticipants > 0 && participant.role === 'guest' && !participant.connected) {
             const activeOtherGuests = this.countConnectedGuests(room, participant.id);
             if (1 + activeOtherGuests >= this.options.maxParticipants) {
               return {
@@ -388,14 +392,16 @@ export class RoomStore {
       };
     }
 
-    // Enforce max concurrent participants (host slot reserved + connected guests)
-    const totalActive = 1 + this.countConnectedGuests(room);
-    if (totalActive >= this.options.maxParticipants) {
-      return {
-        ok: false,
-        error: `This room is full (maximum ${this.options.maxParticipants} participants).`,
-        code: 'ROOM_FULL',
-      };
+    // Enforce max concurrent participants only when a positive cap is configured (0 = unlimited)
+    if (this.options.maxParticipants > 0) {
+      const totalActive = 1 + this.countConnectedGuests(room);
+      if (totalActive >= this.options.maxParticipants) {
+        return {
+          ok: false,
+          error: `This room is full (maximum ${this.options.maxParticipants} participants).`,
+          code: 'ROOM_FULL',
+        };
+      }
     }
 
     // Clean up disconnected stale guest records if room hits capacity in map
@@ -775,6 +781,28 @@ export class RoomStore {
     return { room, participant, playbackChanged };
   }
 
+  addChatMessage(socketId: string, text: string, now = Date.now()) {
+    const found = this.getBySocketId(socketId);
+    if (!found) {
+      return { ok: false as const, error: 'Join the room to chat.', code: 'UNAUTHORIZED' as const };
+    }
+    const { room, participant } = found;
+    const message: ChatMessage = {
+      id: randomToken(6),
+      senderId: participant.id,
+      senderName: participant.name,
+      avatarColor: participant.avatarColor,
+      text,
+      sentAt: now,
+    };
+    room.chatMessages.push(message);
+    if (room.chatMessages.length > MAX_CHAT_HISTORY) {
+      room.chatMessages.splice(0, room.chatMessages.length - MAX_CHAT_HISTORY);
+    }
+    room.lastActivityAt = now;
+    return { ok: true as const, room, message };
+  }
+
   closeRoom(roomId: string): void {
     const room = this.rooms.get(roomId);
     if (!room) return;
@@ -812,6 +840,7 @@ export class RoomStore {
       sourceOwnerId: room.sourceOwnerId,
       playback: { ...room.playback, bufferingParticipants: [...room.playback.bufferingParticipants] },
       participants,
+      chatMessages: [...room.chatMessages],
       hostConnected: Boolean(host?.connected),
       hostSourceAvailable: room.hostSourceAvailable,
       hostGraceEndsAt: room.hostGraceEndsAt,

@@ -137,6 +137,23 @@ describe('Socket.IO room isolation, privacy, and authorization', () => {
         });
         expect(badEnd.ok).toBe(false);
         if (!badEnd.ok) expect(badEnd.code).toBe('UNAUTHORIZED');
+
+        // Room chat broadcasts live to members in the same room and appears in snapshots
+        const receivedChat: { text: string; senderName: string }[] = [];
+        host1.on('chat:message', (msg: { text: string; senderName: string }) => {
+          receivedChat.push(msg);
+        });
+        const chatAck = await emitAck<AckResponse<{ ok: true; message: { text: string } }>>(
+          gA,
+          'chat:send',
+          { text: '  Popcorn ready!  ' },
+        );
+        expect(chatAck.ok).toBe(true);
+        if (chatAck.ok) expect(chatAck.message.text).toBe('Popcorn ready!');
+        await new Promise((r) => setTimeout(r, 80));
+        expect(receivedChat.some((m) => m.text === 'Popcorn ready!' && m.senderName === 'GuestA')).toBe(
+          true,
+        );
       } finally {
         gA.disconnect();
       }
