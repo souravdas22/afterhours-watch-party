@@ -195,6 +195,16 @@ export function WatchRoom({
       const video = videoRef.current;
       if (!video || !snapshotRef.current.movie) return;
 
+      // Never pause or seek a live WebRTC screen share using room playback state
+      if (snapshotRef.current.movie.sourceType === 'screen') {
+        needsPlaybackSyncRef.current = false;
+        lastAppliedRevisionRef.current = pb.revision;
+        if (video.srcObject && video.paused) {
+          void video.play().catch(() => {});
+        }
+        return;
+      }
+
       if (scheduledPlayTimerRef.current !== null) {
         clearTimeout(scheduledPlayTimerRef.current);
         scheduledPlayTimerRef.current = null;
@@ -468,8 +478,10 @@ export function WatchRoom({
         if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
         remoteScreenStreamRef.current = stream;
         if (snapshotRef.current.movie?.sourceType === 'screen' && videoRef.current) {
-          videoRef.current.srcObject = stream;
-          if (stream) {
+          if (videoRef.current.srcObject !== stream) {
+            videoRef.current.srcObject = stream;
+          }
+          if (stream && videoRef.current.paused) {
             void videoRef.current.play().catch(() => {});
           }
         }
@@ -728,8 +740,14 @@ export function WatchRoom({
       setBufferedEnd(0);
       if (video) {
         video.removeAttribute('src');
-        const stream = iOwnMovie ? screenStreamRef.current : remoteScreenStreamRef.current;
-        video.srcObject = stream;
+        const ownerId = getSourceOwnerId(snapshotRef.current);
+        const stream = iOwnMovie
+          ? screenStreamRef.current
+          : (ownerId ? peerManagerRef.current?.getRemoteScreenStream(ownerId) : null) ??
+            remoteScreenStreamRef.current;
+        if (video.srcObject !== stream) {
+          video.srcObject = stream;
+        }
         if (iOwnMovie) video.muted = true;
         if (stream) {
           void video.play().catch(() => {});
@@ -1822,7 +1840,16 @@ export function WatchRoom({
                 onForceResume={handleForceResume}
                 theatreMode={theatreMode}
                 onToggleTheatre={() => setTheatreMode((t) => !t)}
-                onUserInteraction={() => voiceRef.current.resumePlayback()}
+                onUserInteraction={() => {
+                  voiceRef.current.resumePlayback();
+                  if (
+                    snapshotRef.current.movie?.sourceType === 'screen' &&
+                    videoRef.current?.paused &&
+                    videoRef.current.srcObject
+                  ) {
+                    void videoRef.current.play().catch(() => {});
+                  }
+                }}
               />
             )}
 

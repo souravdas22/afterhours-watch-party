@@ -13,7 +13,10 @@ interface PeerEntry {
   pc: RTCPeerConnection;
   dataChannel: RTCDataChannel | null;
   audioTransceiver: RTCRtpTransceiver | null;
-  screenSenders: RTCRtpSender[];
+  screenVideoTransceiver: RTCRtpTransceiver | null;
+  screenAudioTransceiver: RTCRtpTransceiver | null;
+  remoteVoiceStream: MediaStream | null;
+  remoteScreenStream: MediaStream | null;
   remoteScreenStreamId: string | null;
   pendingCandidates: RTCIceCandidateInit[];
   makingOffer: boolean;
@@ -85,34 +88,68 @@ export class PeerManager {
     }
   }
 
+  getRemoteScreenStream(peerId: string): MediaStream | null {
+    const entry = this.peers.get(peerId);
+    if (!entry) return null;
+    this.bindTransceiverRoles(entry);
+    return this.ensureRemoteScreenStream(entry);
+  }
+
   setRemoteScreenStreamId(peerId: string, streamId: string | null): void {
     const entry = this.peers.get(peerId);
     if (!entry) return;
     entry.remoteScreenStreamId = streamId;
     if (!streamId) {
       this.callbacks.onRemoteScreenStream?.(peerId, null);
+    } else {
+      this.bindTransceiverRoles(entry);
+      const stream = this.ensureRemoteScreenStream(entry);
+      if (stream) {
+        this.callbacks.onRemoteScreenStream?.(peerId, stream);
+      }
     }
   }
 
-  private syncScreenSenders(entry: PeerEntry, stream: MediaStream | null): void {
-    // Remove previous screen-share senders cleanly
-    for (const sender of entry.screenSenders) {
-      try {
-        entry.pc.removeTrack(sender);
-      } catch {
-        // ignore if already removed/closed
+  private bindTransceiverRoles(entry: PeerEntry): void {
+    const txs = entry.pc.getTransceivers();
+    const audioTxs = txs.filter((t) => t.receiver.track.kind === 'audio');
+    const videoTxs = txs.filter((t) => t.receiver.track.kind === 'video');
+    // Fixed SDP order: audio[0]=voice chat, video[0]=screen share video, audio[1]=screen share audio
+    if (!entry.audioTransceiver && audioTxs[0]) entry.audioTransceiver = audioTxs[0];
+    if (!entry.screenVideoTransceiver && videoTxs[0]) entry.screenVideoTransceiver = videoTxs[0];
+    if (!entry.screenAudioTransceiver && audioTxs[1]) entry.screenAudioTransceiver = audioTxs[1];
+  }
+
+  private ensureRemoteScreenStream(entry: PeerEntry): MediaStream | null {
+    const tracks: MediaStreamTrack[] = [];
+    if (entry.screenVideoTransceiver?.receiver.track) {
+      tracks.push(entry.screenVideoTransceiver.receiver.track);
+    }
+    if (entry.screenAudioTransceiver?.receiver.track) {
+      tracks.push(entry.screenAudioTransceiver.receiver.track);
+    }
+    if (tracks.length === 0) return null;
+    if (!entry.remoteScreenStream) {
+      entry.remoteScreenStream = new MediaStream(tracks);
+    } else {
+      const existing = new Set(entry.remoteScreenStream.getTracks().map((t) => t.id));
+      for (const track of tracks) {
+        if (!existing.has(track.id)) {
+          entry.remoteScreenStream.addTrack(track);
+        }
       }
     }
-    entry.screenSenders = [];
+    return entry.remoteScreenStream;
+  }
 
-    if (!stream) return;
-    for (const track of stream.getTracks()) {
-      try {
-        const sender = entry.pc.addTrack(track, stream);
-        entry.screenSenders.push(sender);
-      } catch {
-        // ignore transient error
-      }
+  private syncScreenSenders(entry: PeerEntry, stream: MediaStream | null): void {
+    const videoTrack = stream?.getVideoTracks()[0] ?? null;
+    const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    if (entry.screenVideoTransceiver?.sender) {
+      void entry.screenVideoTransceiver.sender.replaceTrack(videoTrack).catch(() => {});
+    }
+    if (entry.screenAudioTransceiver?.sender) {
+      void entry.screenAudioTransceiver.sender.replaceTrack(audioTrack).catch(() => {});
     }
   }
 
@@ -182,7 +219,10 @@ export class PeerManager {
       pc,
       dataChannel: null,
       audioTransceiver: null,
-      screenSenders: [],
+      screenVideoTransceiver: null,
+      screenAudioTransceiver: null,
+      remoteVoiceStream: null,
+      remoteScreenStream: null,
       remoteScreenStreamId: null,
       pendingCandidates: [],
       makingOffer: false,
@@ -197,24 +237,27 @@ export class PeerManager {
 
     this.peers.set(peerId, entry);
 
-    // Impolite peer exclusively creates the single bidirectional audio transceiver and DataChannel.
-    // The polite peer adopts that exact transceiver on offer and flips it to sendrecv before answering.
-    // This eliminates duplicate m=audio transceivers, glare loops, and sendonly/recvonly mismatches.
+    // Impolite peer exclusively pre-allocates 3 permanent sendrecv transceivers + DataChannel:
+    //   audio[0] = voice chat, video[0] = screen share video, audio[1] = screen share audio
+    // Starting/stopping mic OR screen share uses replaceTrack() with ZERO mid-call SDP renegotiation.
     if (!polite) {
       try {
         entry.audioTransceiver = pc.addTransceiver(this.localAudioTrack ?? 'audio', {
           direction: 'sendrecv',
         });
+        entry.screenVideoTransceiver = pc.addTransceiver(
+          this.localScreenStream?.getVideoTracks()[0] ?? 'video',
+          { direction: 'sendrecv' },
+        );
+        entry.screenAudioTransceiver = pc.addTransceiver(
+          this.localScreenStream?.getAudioTracks()[0] ?? 'audio',
+          { direction: 'sendrecv' },
+        );
       } catch {
         // fallback if browser rejects string kind
       }
       const dc = pc.createDataChannel('afterhours-media', { ordered: true });
       this.bindDataChannel(entry, dc);
-    }
-
-    // If a screen share is already active when a new peer connects/reconnects, attach it
-    if (this.localScreenStream) {
-      this.syncScreenSenders(entry, this.localScreenStream);
     }
 
     pc.ondatachannel = (ev) => {
@@ -225,26 +268,24 @@ export class PeerManager {
 
     pc.ontrack = (ev) => {
       if (this.peers.get(peerId) !== entry) return;
-      const stream = ev.streams?.[0] ?? new MediaStream([ev.track]);
-      const isScreenAudio =
-        ev.track.kind === 'audio' &&
-        Boolean(entry.remoteScreenStreamId && stream.id === entry.remoteScreenStreamId);
+      this.bindTransceiverRoles(entry);
 
-      if (ev.track.kind === 'video' || isScreenAudio) {
-        this.callbacks.onRemoteScreenStream?.(peerId, stream);
-        ev.track.onended = () => {
-          if (ev.track.kind === 'video') {
-            this.callbacks.onRemoteScreenStream?.(peerId, null);
-          }
-        };
+      if (
+        ev.transceiver === entry.screenVideoTransceiver ||
+        ev.transceiver === entry.screenAudioTransceiver
+      ) {
+        const screenStream = this.ensureRemoteScreenStream(entry);
+        if (screenStream) {
+          this.callbacks.onRemoteScreenStream?.(peerId, screenStream);
+        }
         return;
       }
 
-      if (ev.track.kind === 'audio') {
-        if (!entry.audioTransceiver && ev.transceiver) {
-          entry.audioTransceiver = ev.transceiver;
+      if (ev.transceiver === entry.audioTransceiver || ev.track.kind === 'audio') {
+        if (!entry.remoteVoiceStream) {
+          entry.remoteVoiceStream = new MediaStream([ev.track]);
         }
-        this.callbacks.onRemoteAudioTrack?.(peerId, stream);
+        this.callbacks.onRemoteAudioTrack?.(peerId, entry.remoteVoiceStream);
       }
     };
 
@@ -381,30 +422,25 @@ export class PeerManager {
         }
         entry.pendingCandidates = [];
 
-        // Bind the negotiated audio transceiver as bidirectional sendrecv and attach our local
-        // mic track (if enabled) BEFORE generating the answer so both directions work immediately.
-        const screenTrackIds = new Set(
-          this.localScreenStream?.getAudioTracks().map((t) => t.id) ?? [],
-        );
-        const audioTx =
-          entry.audioTransceiver ??
-          pc.getTransceivers().find((t) => {
-            if (t.receiver.track.kind !== 'audio') return false;
-            if (t.sender.track && screenTrackIds.has(t.sender.track.id)) return false;
-            return true;
-          }) ??
-          null;
-        if (audioTx) {
-          entry.audioTransceiver = audioTx;
-          if (audioTx.direction !== 'sendrecv') {
+        // Bind all 3 fixed transceivers (voice audio, screen video, screen audio) as sendrecv
+        // and attach any active local tracks BEFORE generating the answer.
+        this.bindTransceiverRoles(entry);
+        const rolePairs: Array<[RTCRtpTransceiver | null, MediaStreamTrack | null]> = [
+          [entry.audioTransceiver, this.localAudioTrack],
+          [entry.screenVideoTransceiver, this.localScreenStream?.getVideoTracks()[0] ?? null],
+          [entry.screenAudioTransceiver, this.localScreenStream?.getAudioTracks()[0] ?? null],
+        ];
+        for (const [tx, localTrack] of rolePairs) {
+          if (!tx) continue;
+          if (tx.direction !== 'sendrecv') {
             try {
-              audioTx.direction = 'sendrecv';
+              tx.direction = 'sendrecv';
             } catch {
               // ignore if browser forbids changing stopped transceiver
             }
           }
-          if (this.localAudioTrack && audioTx.sender.track !== this.localAudioTrack) {
-            await audioTx.sender.replaceTrack(this.localAudioTrack).catch(() => {});
+          if (localTrack && tx.sender.track !== localTrack) {
+            await tx.sender.replaceTrack(localTrack).catch(() => {});
           }
         }
 

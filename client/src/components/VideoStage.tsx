@@ -416,65 +416,76 @@ export function VideoStage({
           }`}
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Timeline bar */}
-          <div
-            role="slider"
-            aria-label="Seek timeline"
-            aria-valuemin={0}
-            aria-valuemax={Math.floor(effectiveDuration)}
-            aria-valuenow={Math.floor(currentTime)}
-            tabIndex={0}
-            onClick={handleScrub}
-            className="relative h-5 flex items-center cursor-pointer group/bar"
-          >
-            <div className="w-full h-1 group-hover/bar:h-1.5 bg-white/20 rounded-full overflow-hidden transition-all relative">
-              {/* Buffered progress */}
+          {/* Timeline bar (hidden for live screen shares) */}
+          {!isScreenShare && (
+            <div
+              role="slider"
+              aria-label="Seek timeline"
+              aria-valuemin={0}
+              aria-valuemax={Math.floor(effectiveDuration)}
+              aria-valuenow={Math.floor(currentTime)}
+              tabIndex={0}
+              onClick={handleScrub}
+              className="relative h-5 flex items-center cursor-pointer group/bar"
+            >
+              <div className="w-full h-1 group-hover/bar:h-1.5 bg-white/20 rounded-full overflow-hidden transition-all relative">
+                {/* Buffered progress */}
+                <div
+                  className="absolute inset-y-0 left-0 bg-white/35 transition-all duration-300"
+                  style={{ width: `${bufferedPct}%` }}
+                />
+                {/* Played progress */}
+                <div
+                  className="absolute inset-y-0 left-0 bg-gradient-to-r from-orange-500 to-amber-400"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
               <div
-                className="absolute inset-y-0 left-0 bg-white/35 transition-all duration-300"
-                style={{ width: `${bufferedPct}%` }}
-              />
-              {/* Played progress */}
-              <div
-                className="absolute inset-y-0 left-0 bg-gradient-to-r from-orange-500 to-amber-400"
-                style={{ width: `${progressPct}%` }}
+                className="absolute w-3 h-3 rounded-full bg-orange-400 shadow-[0_0_10px_rgba(249,115,22,0.8)] -translate-x-1/2 opacity-0 group-hover/bar:opacity-100 transition-opacity pointer-events-none"
+                style={{ left: `${progressPct}%` }}
               />
             </div>
-            <div
-              className="absolute w-3 h-3 rounded-full bg-orange-400 shadow-[0_0_10px_rgba(249,115,22,0.8)] -translate-x-1/2 opacity-0 group-hover/bar:opacity-100 transition-opacity pointer-events-none"
-              style={{ left: `${progressPct}%` }}
-            />
-          </div>
+          )}
 
           {/* Control buttons row */}
           <div className="flex items-center justify-between gap-2 mt-1">
             {/* Left controls */}
             <div className="flex items-center gap-1 sm:gap-2">
-              <button
-                type="button"
-                onClick={() => onPlayPause(isPlayingLocal ? 'pause' : 'play')}
-                className="p-2 rounded-xl text-white hover:bg-white/10 transition"
-                aria-label={isPlayingLocal ? 'Pause' : 'Play'}
-              >
-                {isPlayingLocal ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white" />}
-              </button>
+              {isScreenShare ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-rose-200">
+                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                  Live
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onPlayPause(isPlayingLocal ? 'pause' : 'play')}
+                    className="p-2 rounded-xl text-white hover:bg-white/10 transition"
+                    aria-label={isPlayingLocal ? 'Pause' : 'Play'}
+                  >
+                    {isPlayingLocal ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white" />}
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => onSeek(Math.max(0, currentTime - 10))}
-                className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
-                aria-label="Seek back 10 seconds"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSeek(Math.max(0, currentTime - 10))}
+                    className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                    aria-label="Seek back 10 seconds"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => onSeek(Math.min(effectiveDuration || currentTime + 10, currentTime + 10))}
-                className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
-                aria-label="Seek forward 10 seconds"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => onSeek(Math.min(effectiveDuration || currentTime + 10, currentTime + 10))}
+                    className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                    aria-label="Seek forward 10 seconds"
+                  >
+                    <RotateCw className="w-4 h-4" />
+                  </button>
+                </>
+              )}
 
               {/* Volume */}
               <div className="flex items-center gap-1.5 group/vol">
@@ -508,10 +519,12 @@ export function VideoStage({
               </div>
 
               {/* Timestamp */}
-              <span className="ml-1 text-xs font-mono-num text-zinc-300 whitespace-nowrap">
-                {formatTime(currentTime)}{' '}
-                <span className="text-zinc-500">/ {formatTime(effectiveDuration)}</span>
-              </span>
+              {!isScreenShare && (
+                <span className="ml-1 text-xs font-mono-num text-zinc-300 whitespace-nowrap">
+                  {formatTime(currentTime)}{' '}
+                  <span className="text-zinc-500">/ {formatTime(effectiveDuration)}</span>
+                </span>
+              )}
             </div>
 
             {/* Right controls */}

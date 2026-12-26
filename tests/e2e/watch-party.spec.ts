@@ -1706,4 +1706,184 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await Promise.all(contexts.map((c) => c.close()));
     }
   });
+
+  test('3-way screen share (video + audio) + voice chat: zero freeze, zero renegotiation glitch, handoff works without refresh', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const contexts: BrowserContext[] = [];
+    try {
+      const host = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      const guestA = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      const guestB = await openContext(browser, { width: 1280, height: 720 }, true, true);
+      contexts.push(host.context, guestA.context, guestB.context);
+
+      // Mock getDisplayMedia on Guest A and Guest B with an animated canvas + synthetic 520Hz tone
+      const installFakeDisplayMedia = async (page: Page, hueBase: number) => {
+        await page.addInitScript((hue) => {
+          Object.defineProperty(navigator, 'mediaDevices', {
+            configurable: true,
+            value: Object.assign(navigator.mediaDevices || {}, {
+              getDisplayMedia: async () => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 640;
+                canvas.height = 360;
+                const ctx = canvas.getContext('2d')!;
+                let frame = 0;
+                const draw = () => {
+                  frame += 1;
+                  ctx.fillStyle = `hsl(${(hue + frame * 5) % 360}, 70%, 35%)`;
+                  ctx.fillRect(0, 0, canvas.width, canvas.height);
+                  ctx.fillStyle = '#ffffff';
+                  ctx.font = 'bold 36px sans-serif';
+                  ctx.fillText(`FRAME ${frame}`, 40, 190);
+                };
+                draw();
+                window.setInterval(draw, 50);
+                const videoStream = canvas.captureStream(20);
+                const audioCtx = new AudioContext();
+                const osc = audioCtx.createOscillator();
+                osc.frequency.value = 520;
+                const gain = audioCtx.createGain();
+                gain.gain.value = 0.25;
+                const dest = audioCtx.createMediaStreamDestination();
+                osc.connect(gain);
+                gain.connect(dest);
+                osc.start();
+                return new MediaStream([
+                  ...videoStream.getVideoTracks(),
+                  ...dest.stream.getAudioTracks(),
+                ]);
+              },
+            }),
+          });
+        }, hueBase);
+      };
+
+      await installFakeDisplayMedia(guestA.page, 20);
+      await installFakeDisplayMedia(guestB.page, 180);
+
+      await host.page.goto('/');
+      await expect(host.page.getByText('Ready')).toBeVisible({ timeout: 10_000 });
+      await host.page.getByLabel('Your name').fill('Host');
+      await host.page.getByRole('button', { name: 'Start Room' }).click();
+      await expect(host.page.getByText('Watching now')).toBeVisible({ timeout: 10_000 });
+      await host.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await host.page.getByRole('button', { name: /Copy invite link/i }).click();
+      const inviteUrl = await host.page.evaluate(() => navigator.clipboard.readText());
+
+      for (const [g, name] of [
+        [guestA, 'GuestA'],
+        [guestB, 'GuestB'],
+      ] as const) {
+        await g.page.goto(inviteUrl);
+        await g.page.getByLabel('Your name').fill(name);
+        await g.page.getByRole('button', { name: 'Join Room' }).click();
+      }
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
+
+      // Enable voice on all 3 BEFORE screen sharing starts
+      for (const p of [host.page, guestA.page, guestB.page]) {
+        await p.getByRole('button', { name: 'Mic Off' }).click();
+        await expect(p.getByRole('button', { name: 'Mic On' })).toBeVisible({ timeout: 8_000 });
+      }
+      await host.page.waitForTimeout(1200);
+
+      const readStats = async (page: Page) =>
+        page.evaluate(async () => {
+          const pcs = (window as unknown as { __ahPCs?: RTCPeerConnection[] }).__ahPCs ?? [];
+          const active = pcs.filter((pc) => pc.connectionState !== 'closed');
+          let framesDecoded = 0;
+          let audioInPkts = 0;
+          let voiceStreamsOk = 0;
+          const screenAudioPkts: number[] = [];
+          for (const pc of active) {
+            const stats = await pc.getStats();
+            const audioInList: number[] = [];
+            stats.forEach((r) => {
+              const rec = r as unknown as Record<string, unknown>;
+              if (r.type === 'inbound-rtp' && rec.kind === 'video') {
+                framesDecoded += Number(rec.framesDecoded || 0);
+              }
+              if (r.type === 'inbound-rtp' && rec.kind === 'audio') {
+                const pkts = Number(rec.packetsReceived || 0);
+                audioInPkts += pkts;
+                audioInList.push(pkts);
+              }
+            });
+            if (audioInList.some((n) => n > 10)) voiceStreamsOk += 1;
+            screenAudioPkts.push(...audioInList);
+          }
+          const v = document.querySelector('video');
+          return {
+            pcCount: active.length,
+            framesDecoded,
+            audioInPkts,
+            voiceStreamsOk,
+            screenAudioPkts,
+            videoW: v?.videoWidth ?? 0,
+            videoPaused: v?.paused ?? true,
+            videoMuted: v?.muted ?? false,
+            audioEls: document.querySelectorAll('audio').length,
+          };
+        });
+
+      // 1. Guest A starts screen sharing (with audio)
+      await guestA.page.getByRole('button', { name: 'Share screen' }).click();
+      await guestA.page.getByRole('button', { name: 'Share screen' }).last().click();
+      await expect(guestA.page.getByText('Sound on')).toBeVisible({ timeout: 8_000 });
+      await expect(host.page.getByText('Live screen').first()).toBeVisible({ timeout: 8_000 });
+      await expect(guestB.page.getByText('Live screen').first()).toBeVisible({ timeout: 8_000 });
+
+      const aStartHost = await readStats(host.page);
+      const aStartB = await readStats(guestB.page);
+      await host.page.waitForTimeout(1500);
+      const aEndHost = await readStats(host.page);
+      const aEndB = await readStats(guestB.page);
+      const aSelf = await readStats(guestA.page);
+      console.log('[E2E screen] A->Host:', JSON.stringify({ start: aStartHost, end: aEndHost }));
+      console.log('[E2E screen] A->GuestB:', JSON.stringify({ start: aStartB, end: aEndB }));
+
+      // Sharer's own preview stays muted; BOTH receivers decode advancing video frames, stay PLAYING (not paused!), + keep 2 voice streams alive
+      expect(aSelf.videoMuted).toBe(true);
+      expect(aEndHost.videoW).toBeGreaterThan(0);
+      expect(aEndB.videoW).toBeGreaterThan(0);
+      expect(aEndHost.videoPaused).toBe(false);
+      expect(aEndB.videoPaused).toBe(false);
+      expect(aEndHost.framesDecoded - aStartHost.framesDecoded).toBeGreaterThan(5);
+      expect(aEndB.framesDecoded - aStartB.framesDecoded).toBeGreaterThan(5);
+      expect(aEndHost.voiceStreamsOk).toBe(2);
+      expect(aEndB.voiceStreamsOk).toBe(2);
+      expect(aEndHost.audioEls).toBe(2);
+      expect(aEndB.audioEls).toBe(2);
+      // Expect >= 3 live audio inbound-rtp streams (2 voice + 1 screen audio from Guest A)
+      expect(aEndHost.screenAudioPkts.filter((n) => n > 10).length).toBeGreaterThanOrEqual(3);
+      expect(aEndB.screenAudioPkts.filter((n) => n > 10).length).toBeGreaterThanOrEqual(3);
+
+      // 2. Guest A stops sharing -> Guest B starts sharing immediately (NO page refresh!)
+      await guestA.page.getByRole('button', { name: 'Stop sharing' }).click();
+      await expect(host.page.getByText('Live screen')).toHaveCount(0, { timeout: 8_000 });
+
+      await guestB.page.getByRole('button', { name: 'Share screen' }).click();
+      await guestB.page.getByRole('button', { name: 'Share screen' }).last().click();
+      await expect(guestB.page.getByText('Sound on')).toBeVisible({ timeout: 8_000 });
+
+      const bStartHost = await readStats(host.page);
+      const bStartA = await readStats(guestA.page);
+      await host.page.waitForTimeout(1500);
+      const bEndHost = await readStats(host.page);
+      const bEndA = await readStats(guestA.page);
+      console.log('[E2E screen] B->Host:', JSON.stringify({ start: bStartHost, end: bEndHost }));
+      console.log('[E2E screen] B->GuestA:', JSON.stringify({ start: bStartA, end: bEndA }));
+
+      expect(bEndHost.framesDecoded - bStartHost.framesDecoded).toBeGreaterThan(5);
+      expect(bEndA.framesDecoded - bStartA.framesDecoded).toBeGreaterThan(5);
+      expect(bEndHost.videoPaused).toBe(false);
+      expect(bEndA.videoPaused).toBe(false);
+      expect(bEndHost.voiceStreamsOk).toBe(2);
+      expect(bEndA.voiceStreamsOk).toBe(2);
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+    }
+  });
 });
