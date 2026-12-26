@@ -171,7 +171,10 @@ export function attachSocketHandlers(io: Server, store: RoomStore): () => void {
         });
       }
       broadcastRoomSnapshot(res.room);
-      if (res.reconnected && res.role === 'host') {
+      if (
+        res.reconnected &&
+        (res.role === 'host' || res.room.sourceOwnerId === res.participant.id)
+      ) {
         io.to(roomId).emit('playback:state', {
           playback: res.room.playback,
           serverTime: Date.now(),

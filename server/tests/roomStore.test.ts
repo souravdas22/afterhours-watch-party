@@ -128,10 +128,12 @@ describe('RoomStore', () => {
       compatibilityStatus: 'compatible',
     })!;
 
-    // Guest cannot set movie
-    expect(store.setMovie(created.room.roomId, 's-g1', movie).ok).toBe(false);
+    // Any room member can set a movie
+    expect(store.setMovie(created.room.roomId, 's-g1', movie).ok).toBe(true);
     // Guest cannot regenerate invite
     expect(store.regenerateInvite(created.room.roomId, 's-g1').ok).toBe(false);
+    // Outsider socket not in room cannot set movie
+    expect(store.setMovie(created.room.roomId, 's-outsider', movie).ok).toBe(false);
     // Host can set movie
     expect(store.setMovie(created.room.roomId, 's-host', movie).ok).toBe(true);
 
@@ -516,5 +518,53 @@ describe('RoomStore', () => {
     if (!refreshed.ok) return;
     expect(refreshed.room.hostSourceAvailable).toBe(true);
     expect(refreshed.room.playback.status).toBe('playing');
+  });
+
+  it('allows any room member to set a movie/YouTube link and tracks sourceOwnerId', () => {
+    const store = makeStore();
+    const created = store.createRoom('Host', 's-host', 1000);
+    const g1 = store.joinRoom({
+      roomId: created.room.roomId,
+      name: 'Guest',
+      socketId: 's-g1',
+      inviteToken: created.inviteToken,
+      now: 1100,
+    });
+    expect(g1.ok).toBe(true);
+    if (!g1.ok) return;
+
+    const movie = validateMovieMetadata({
+      fileId: 'guest-file-1',
+      name: 'GuestMovie.mp4',
+      size: 2_000_000,
+      duration: 60,
+      compatibilityStatus: 'compatible',
+    })!;
+    const setRes = store.setMovie(created.room.roomId, 's-g1', movie, 1200);
+    expect(setRes.ok).toBe(true);
+    expect(created.room.sourceOwnerId).toBe(g1.participant.id);
+    expect(store.buildSnapshot(created.room, 1300, 'guest').sourceOwnerId).toBe(g1.participant.id);
+
+    expect(store.applyPlaybackCommand('s-g1', { action: 'play', position: 5 }, 1400).ok).toBe(true);
+
+    // Source-owning guest refresh pauses everyone until that guest restores the file
+    const gRefresh = store.joinRoom({
+      roomId: created.room.roomId,
+      name: 'Guest',
+      socketId: 's-g1-2',
+      sessionToken: g1.sessionToken,
+      now: 2500,
+    });
+    expect(gRefresh.ok).toBe(true);
+    expect(created.room.hostSourceAvailable).toBe(false);
+    expect(created.room.playback.status).toBe('paused');
+
+    // Host cannot restore guest's file; source-owning guest can
+    expect(store.setHostSourceAvailable('s-host', 'guest-file-1', true, 2600).ok).toBe(false);
+    expect(store.setHostSourceAvailable('s-g1-2', 'guest-file-1', true, 2700).ok).toBe(true);
+    expect(created.room.hostSourceAvailable).toBe(true);
+
+    // Source-owning guest can also mark their own movie ended
+    expect(store.applyPlaybackCommand('s-g1-2', { action: 'ended' }, 3000).ok).toBe(true);
   });
 });

@@ -95,6 +95,8 @@ export interface RoomSnapshot {
   publicUrl: string | null;
   maxParticipants: number;
   movie: MovieMetadata | null;
+  /** Participant ID who provided the active movie/link/screen share (defaults to host if unset) */
+  sourceOwnerId?: string | null;
   playback: PlaybackState;
   participants: ParticipantPublic[];
   hostConnected: boolean;

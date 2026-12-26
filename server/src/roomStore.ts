@@ -30,6 +30,7 @@ export interface InternalRoom {
   hostId: string;
   participants: Map<string, InternalParticipant>;
   movie: MovieMetadata | null;
+  sourceOwnerId: string | null;
   hostSourceAvailable: boolean;
   playback: PlaybackState;
   createdAt: number;
@@ -138,6 +139,7 @@ export class RoomStore {
       hostId,
       participants: new Map([[hostId, host]]),
       movie: null,
+      sourceOwnerId: null,
       hostSourceAvailable: false,
       playback: createInitialPlayback(now),
       createdAt: now,
@@ -223,6 +225,10 @@ export class RoomStore {
       return true;
     }
     return false;
+  }
+
+  private isSourceOwner(room: InternalRoom, participantId: string): boolean {
+    return room.sourceOwnerId ? room.sourceOwnerId === participantId : participantId === room.hostId;
   }
 
   private pauseForLostHostSource(room: InternalRoom, now: number, reason: 'host_disconnected' | 'movie_source_lost'): boolean {
@@ -313,10 +319,11 @@ export class RoomStore {
 
           if (participant.role === 'host') {
             room.hostGraceEndsAt = null;
-            // On host reconnect/refresh with an active movie, the new tab has lost its local File object
-            // until the host explicitly reselects the matching file.
-            if (room.movie && (wasDisconnected || prevSocketId !== params.socketId)) {
-              this.pauseForLostHostSource(room, now, 'movie_source_lost');
+          }
+          // On source-owner reconnect/refresh with an active local file or screen share, the new tab has lost its source
+          // until that member explicitly reselects the matching file (YouTube links need no reselection).
+          if (room.movie && this.isSourceOwner(room, participant.id) && (wasDisconnected || prevSocketId !== params.socketId)) {
+            if (this.pauseForLostHostSource(room, now, 'movie_source_lost')) {
               participant.ready = false;
             }
           }
@@ -351,9 +358,10 @@ export class RoomStore {
         host.name = params.name || host.name;
         host.lastSeenAt = now;
         room.hostGraceEndsAt = null;
-        if (room.movie && (wasDisconnected || prevSocketId !== params.socketId)) {
-          this.pauseForLostHostSource(room, now, 'movie_source_lost');
-          host.ready = false;
+        if (room.movie && this.isSourceOwner(room, host.id) && (wasDisconnected || prevSocketId !== params.socketId)) {
+          if (this.pauseForLostHostSource(room, now, 'movie_source_lost')) {
+            host.ready = false;
+          }
         }
         room.lastActivityAt = now;
         this.socketIndex.set(params.socketId, { roomId: room.roomId, participantId: host.id });
@@ -462,7 +470,11 @@ export class RoomStore {
     let playbackChanged = false;
     if (participant.role === 'host') {
       room.hostGraceEndsAt = now + this.options.hostReconnectGraceMs;
-      playbackChanged = this.pauseForLostHostSource(room, now, 'host_disconnected');
+      if (this.isSourceOwner(room, participant.id)) {
+        playbackChanged = this.pauseForLostHostSource(room, now, 'host_disconnected');
+      }
+    } else if (this.isSourceOwner(room, participant.id) && room.movie && room.movie.sourceType !== 'youtube') {
+      playbackChanged = this.pauseForLostHostSource(room, now, 'movie_source_lost');
     } else {
       playbackChanged = this.reconcileBufferingState(room, now, participant.id);
     }
@@ -484,7 +496,11 @@ export class RoomStore {
     }
 
     room.participants.delete(participant.id);
-    const playbackChanged = this.reconcileBufferingState(room, now, participant.id);
+    let playbackChanged = false;
+    if (room.sourceOwnerId === participant.id && room.movie && room.movie.sourceType !== 'youtube') {
+      playbackChanged = this.pauseForLostHostSource(room, now, 'movie_source_lost');
+    }
+    playbackChanged = this.reconcileBufferingState(room, now, participant.id) || playbackChanged;
     return { room, participant, roomClosed: false, playbackChanged };
   }
 
@@ -510,7 +526,11 @@ export class RoomStore {
 
     // Rotate the invitation link on removal so the kicked viewer cannot immediately rejoin with the old URL.
     found.room.inviteToken = randomToken(18);
-    const playbackChanged = this.reconcileBufferingState(found.room, now, found.participant.id);
+    let playbackChanged = false;
+    if (found.room.sourceOwnerId === target.id && found.room.movie && found.room.movie.sourceType !== 'youtube') {
+      playbackChanged = this.pauseForLostHostSource(found.room, now, 'movie_source_lost');
+    }
+    playbackChanged = this.reconcileBufferingState(found.room, now, found.participant.id) || playbackChanged;
     found.room.lastActivityAt = now;
     return {
       ok: true as const,
@@ -532,17 +552,18 @@ export class RoomStore {
     return { ok: true as const, room: found.room, inviteToken: found.room.inviteToken };
   }
 
-  setMovie(roomId: string, hostSocketId: string, movie: MovieMetadata | null, now = Date.now()) {
-    const found = this.getBySocketId(hostSocketId);
-    if (!found || found.room.roomId !== roomId || found.participant.role !== 'host') {
-      return { ok: false as const, error: 'Only the host can change the movie.', code: 'UNAUTHORIZED' as const };
+  setMovie(roomId: string, actorSocketId: string, movie: MovieMetadata | null, now = Date.now()) {
+    const found = this.getBySocketId(actorSocketId);
+    if (!found || found.room.roomId !== roomId) {
+      return { ok: false as const, error: 'Join the room before picking something to watch.', code: 'UNAUTHORIZED' as const };
     }
     const { room, participant } = found;
     room.movie = movie;
+    room.sourceOwnerId = movie ? participant.id : null;
     room.hostSourceAvailable = Boolean(movie);
     room.lastActivityAt = now;
     for (const p of room.participants.values()) {
-      p.ready = p.role === 'host' && Boolean(movie);
+      p.ready = p.id === participant.id && Boolean(movie);
       p.buffering = false;
       p.bufferSeconds = 0;
     }
@@ -560,10 +581,10 @@ export class RoomStore {
     return { ok: true as const, room, snapshot: this.buildSnapshot(room, now, 'host') };
   }
 
-  setHostSourceAvailable(hostSocketId: string, fileId: string, available: boolean, now = Date.now()) {
-    const found = this.getBySocketId(hostSocketId);
-    if (!found || found.participant.role !== 'host') {
-      return { ok: false as const, error: 'Only the host can update movie source availability.', code: 'UNAUTHORIZED' as const };
+  setHostSourceAvailable(actorSocketId: string, fileId: string, available: boolean, now = Date.now()) {
+    const found = this.getBySocketId(actorSocketId);
+    if (!found || !this.isSourceOwner(found.room, found.participant.id)) {
+      return { ok: false as const, error: 'Only the person sharing this file can restore it.', code: 'UNAUTHORIZED' as const };
     }
     const { room, participant } = found;
     if (!room.movie || room.movie.fileId !== fileId) {
@@ -609,9 +630,9 @@ export class RoomStore {
       return { ok: false, error: 'No movie is currently selected.', code: 'INVALID_PAYLOAD' };
     }
 
-    // Host-only authorization for movie completion and forced resume
-    if (cmd.action === 'ended' && participant.role !== 'host') {
-      return { ok: false, error: 'Only the host can mark the movie as ended.', code: 'UNAUTHORIZED' };
+    // Source owner or host can mark completion; host-only for forced resume
+    if (cmd.action === 'ended' && participant.role !== 'host' && !this.isSourceOwner(room, participant.id)) {
+      return { ok: false, error: 'Only the host or person sharing can mark the movie as ended.', code: 'UNAUTHORIZED' };
     }
     if (cmd.action === 'resume_force' && participant.role !== 'host') {
       return { ok: false, error: 'Only the host can force resume during buffering.', code: 'UNAUTHORIZED' };
@@ -788,6 +809,7 @@ export class RoomStore {
       publicUrl: this.options.publicUrl,
       maxParticipants: this.options.maxParticipants,
       movie: room.movie,
+      sourceOwnerId: room.sourceOwnerId,
       playback: { ...room.playback, bufferingParticipants: [...room.playback.bufferingParticipants] },
       participants,
       hostConnected: Boolean(host?.connected),

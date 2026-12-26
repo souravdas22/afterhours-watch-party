@@ -301,6 +301,7 @@ export class PeerManager {
     entry.dataChannel = dc;
 
     dc.onopen = () => {
+      if (this.peers.get(entry.peerId) !== entry || entry.dataChannel !== dc) return;
       if (this.localScreenStream) {
         this.sendControlMessage(entry.peerId, {
           type: 'screen_meta',
@@ -311,13 +312,14 @@ export class PeerManager {
     };
 
     dc.onclose = () => {
-      if (entry.dataChannel === dc) {
-        entry.dataChannel = null;
-      }
+      const isActiveEntry = this.peers.get(entry.peerId) === entry;
+      if (!isActiveEntry || entry.dataChannel !== dc) return;
+      entry.dataChannel = null;
       this.callbacks.onDataChannelClose?.(entry.peerId);
     };
 
     dc.onmessage = (ev) => {
+      if (this.peers.get(entry.peerId) !== entry || entry.dataChannel !== dc) return;
       if (ev.data instanceof ArrayBuffer) {
         this.callbacks.onBinaryMessage?.(entry.peerId, ev.data);
       } else if (typeof ev.data === 'string') {

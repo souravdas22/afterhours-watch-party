@@ -52,6 +52,11 @@ interface Props {
   onLeave: (reason?: string) => void;
 }
 
+function getSourceOwnerId(snap: RoomSnapshot): string | null {
+  if (snap.sourceOwnerId) return snap.sourceOwnerId;
+  return snap.participants.find((p) => p.role === 'host')?.id ?? null;
+}
+
 export function WatchRoom({
   socket,
   initialSnapshot,
@@ -67,6 +72,7 @@ export function WatchRoom({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [theatreMode, setTheatreMode] = useState(false);
   const [moviePickerOpen, setMoviePickerOpen] = useState(false);
+  const [pickerInitialTab, setPickerInitialTab] = useState<'file' | 'youtube' | 'screen'>('file');
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [voiceSettingsOpen, setVoiceSettingsOpen] = useState(false);
   const [inspectingMovie, setInspectingMovie] = useState(false);
@@ -264,12 +270,19 @@ export function WatchRoom({
     }
   }, []);
 
+  const openMoviePicker = useCallback((tab: 'file' | 'youtube' | 'screen' = 'file') => {
+    setPickerInitialTab(tab);
+    setMoviePickerError(null);
+    setMoviePickerOpen(true);
+  }, []);
+
   // Smooth audio ducking on personal video volume (never synced!)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
-    const isHostOwnScreen = isHost && snapshot.movie?.sourceType === 'screen';
-    video.muted = isHostOwnScreen ? true : movieMuted;
+    const isOwnScreen =
+      Boolean(snapshot.movie?.sourceType === 'screen') && getSourceOwnerId(snapshot) === selfId;
+    video.muted = isOwnScreen ? true : movieMuted;
     const targetVolume =
       voiceSettings.duckingEnabled && someoneSpeaking
         ? Math.min(movieVolume, voiceSettings.duckingLevel)
@@ -302,7 +315,9 @@ export function WatchRoom({
     voiceSettings.duckingEnabled,
     voiceSettings.duckingLevel,
     isHost,
+    selfId,
     snapshot.movie?.sourceType,
+    snapshot.sourceOwnerId,
   ]);
 
   // Initialize PeerManager, VoiceEngine, GuestStreamBridge, and Socket listeners
@@ -319,26 +334,29 @@ export function WatchRoom({
     };
 
     const applyPlaybackRef = applyAuthoritativePlayback;
-    const isCurrentHost = (peerId: string) => {
-      const host = snapshotRef.current.participants.find((p) => p.role === 'host');
-      return Boolean(host && host.id === peerId);
-    };
-    const isValidGuest = (peerId: string) =>
-      snapshotRef.current.participants.some((p) => p.id === peerId && p.role === 'guest' && p.connected);
+    const isSourceOwnerId = (peerId: string) =>
+      Boolean(snapshotRef.current.movie && getSourceOwnerId(snapshotRef.current) === peerId);
+    const iOwnCurrentMovie = () =>
+      Boolean(snapshotRef.current.movie && getSourceOwnerId(snapshotRef.current) === selfId);
+    const isValidPeer = (peerId: string) =>
+      peerId !== selfId &&
+      snapshotRef.current.participants.some((p) => p.id === peerId && p.connected);
 
     streamBridgeRef.current.onTransportError = (msg) => {
-      if (!isHost) {
+      if (!iOwnCurrentMovie()) {
         setMediaErrorKind('transport');
-        setMediaError(msg || 'Connection to the host stream was interrupted. Retrying automatically…');
+        setMediaError(msg || 'Connection to the video stream was interrupted. Retrying automatically…');
       }
     };
 
     const peerManager = new PeerManager({
       sendSignal: (payload) => socket.emit('webrtc:signal', payload),
       onDataChannelOpen: (peerId, dc) => {
-        if (isHost) {
-          fileSenderRef.current.attachPeer(peerId, dc);
-          // Share active subtitle track with newly connected/reconnected guest only if bound to current movie
+        // Attach every peer channel so any member can serve a movie file they choose
+        fileSenderRef.current.attachPeer(peerId, dc);
+
+        if (iOwnCurrentMovie()) {
+          // Share active subtitle track with newly connected/reconnected viewer only if bound to current movie
           const binding = subtitleBindingRef.current;
           const activeMovieId = snapshotRef.current.movie?.fileId;
           if (binding && activeMovieId && binding.fileId === activeMovieId) {
@@ -348,7 +366,7 @@ export function WatchRoom({
               track: binding.track,
             });
           }
-        } else if (isCurrentHost(peerId)) {
+        } else if (isSourceOwnerId(peerId)) {
           streamBridgeRef.current.clearTransportError();
           streamBridgeRef.current.setHostSender((msg) =>
             peerManager.sendControlMessage(peerId, msg),
@@ -374,9 +392,8 @@ export function WatchRoom({
         socket.emit('participant:status', { connectionQuality: 'good' });
       },
       onDataChannelClose: (peerId) => {
-        if (isHost) {
-          fileSenderRef.current.detachPeer(peerId);
-        } else if (isCurrentHost(peerId)) {
+        fileSenderRef.current.detachPeer(peerId);
+        if (isSourceOwnerId(peerId)) {
           streamBridgeRef.current.setHostSender(null);
         }
       },
@@ -389,8 +406,8 @@ export function WatchRoom({
           return;
         }
         if (msg.type === 'subtitle_share') {
-          // Only accept shared subtitles from the current host and matching active movie fileId
-          if (isHost || !isCurrentHost(peerId)) return;
+          // Only accept shared subtitles from the current source owner and matching active movie fileId
+          if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
           if (!snapshotRef.current.movie || msg.fileId !== snapshotRef.current.movie.fileId) return;
           setSubtitleBinding({ fileId: msg.fileId, track: msg.track });
           setSubtitlesEnabled(true);
@@ -398,42 +415,40 @@ export function WatchRoom({
           return;
         }
         if (msg.type === 'subtitle_clear') {
-          if (isHost || !isCurrentHost(peerId)) return;
+          if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
           if (snapshotRef.current.movie && msg.fileId !== snapshotRef.current.movie.fileId) return;
           setSubtitleBinding(null);
           setSubtitleDelaySec(0);
           return;
         }
         if (msg.type === 'screen_meta') {
-          if (isHost || !isCurrentHost(peerId)) return;
+          if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
           peerManager.setRemoteScreenStreamId(peerId, msg.streamId);
           return;
         }
-        if (isHost) {
-          // Host only accepts range requests/cancellations from connected guests
-          if (!isValidGuest(peerId)) return;
-          if (
-            msg.type === 'range_request' ||
-            msg.type === 'range_cancel' ||
-            msg.type === 'range_cancel_all'
-          ) {
-            fileSenderRef.current.handleControlMessage(peerId, msg);
-          }
-        } else {
-          // Guest only accepts range responses from the current host
-          if (!isCurrentHost(peerId)) return;
-          if (
-            msg.type === 'range_start' ||
-            msg.type === 'range_end' ||
-            msg.type === 'range_error'
-          ) {
-            streamBridgeRef.current.handleControlMessage(msg);
-          }
+        if (
+          msg.type === 'range_request' ||
+          msg.type === 'range_cancel' ||
+          msg.type === 'range_cancel_all'
+        ) {
+          // Only the current movie file owner accepts range requests from connected room members
+          if (!iOwnCurrentMovie() || !isValidPeer(peerId)) return;
+          fileSenderRef.current.handleControlMessage(peerId, msg);
+          return;
+        }
+        if (
+          msg.type === 'range_start' ||
+          msg.type === 'range_end' ||
+          msg.type === 'range_error'
+        ) {
+          // Viewers only accept range responses from the current source owner
+          if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
+          streamBridgeRef.current.handleControlMessage(msg);
         }
       },
       onBinaryMessage: (peerId, buf) => {
-        // Guest only accepts binary movie frames from the current host
-        if (!isHost && isCurrentHost(peerId)) {
+        // Viewers only accept binary movie frames from the current source owner
+        if (!iOwnCurrentMovie() && isSourceOwnerId(peerId)) {
           streamBridgeRef.current.handleBinaryFrame(buf);
         }
       },
@@ -441,7 +456,7 @@ export function WatchRoom({
         voice.attachRemoteStream(peerId, stream);
       },
       onRemoteScreenStream: (peerId, stream) => {
-        if (isHost || !isCurrentHost(peerId)) return;
+        if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
         remoteScreenStreamRef.current = stream;
         if (snapshotRef.current.movie?.sourceType === 'screen' && videoRef.current) {
           videoRef.current.srcObject = stream;
@@ -463,14 +478,12 @@ export function WatchRoom({
     peerManagerRef.current = peerManager;
     peerManager.syncParticipants(initialSnapshot.participants);
 
-    // Initialize Service Worker bridge for guests
-    if (!isHost) {
-      void streamBridgeRef.current.init().then((ready) => {
-        if (!ready) {
-          pushToast('warning', 'Open this in Chrome or Edge to play movies together.');
-        }
-      });
-    }
+    // Initialize Service Worker bridge for everyone so any member can watch a file shared by someone else
+    void streamBridgeRef.current.init().then((ready) => {
+      if (!ready && !isHost) {
+        pushToast('warning', 'Open this in Chrome or Edge to play movies together.');
+      }
+    });
 
     // NTP-style clock sync loop
     const pingClock = () => {
@@ -503,13 +516,33 @@ export function WatchRoom({
       setSnapshot(next);
       peerManager.configure(selfId, next.iceServers);
 
-      // Clear subtitles and delay immediately whenever the active movie changes
+      // Clear subtitles, delay, and stale local sources whenever the active movie changes
       if (prevMovieId !== nextMovieId) {
+        const nextOwnerId = getSourceOwnerId(next);
         setSubtitleBinding(null);
         setSubtitleDelaySec(0);
         setMediaError(null);
         setMediaErrorKind(null);
         setIsPlayingLocal(false);
+        if (nextOwnerId !== selfId) {
+          fileSenderRef.current.setFile(null, null);
+          stopLocalScreenTracks(true);
+          if (hostObjectUrlRef.current) {
+            URL.revokeObjectURL(hostObjectUrlRef.current);
+            hostObjectUrlRef.current = null;
+          }
+          hostLocalFileRef.current = null;
+          setHostHasLocalFile(false);
+          if (nextOwnerId && next.movie && (!next.movie.sourceType || next.movie.sourceType === 'file')) {
+            streamBridgeRef.current.setHostSender((msg) =>
+              peerManager.sendControlMessage(nextOwnerId, msg),
+            );
+          } else {
+            streamBridgeRef.current.setHostSender(null);
+          }
+        } else {
+          streamBridgeRef.current.setHostSender(null);
+        }
         if (next.movie?.sourceType !== 'screen') {
           remoteScreenStreamRef.current = null;
           if (videoRef.current && videoRef.current.srcObject) {
@@ -635,14 +668,15 @@ export function WatchRoom({
     };
   }, [socket, selfId, isHost, applyAuthoritativePlayback, pushToast, onLeave, stopLocalScreenTracks]);
 
-  // Attach local or remote video source when movie or sourceType changes
+  // Attach local or remote video source when movie, sourceType, or sourceOwnerId changes
   useEffect(() => {
     const movie = snapshot.movie;
     const video = videoRef.current;
+    const iOwnMovie = Boolean(movie && getSourceOwnerId(snapshotRef.current) === selfId);
 
     if (!movie) {
       activeFileIdRef.current = null;
-      if (!isHost) streamBridgeRef.current.setMovie(null);
+      streamBridgeRef.current.setMovie(null);
       setMediaError(null);
       setMediaErrorKind(null);
       setDuration(0);
@@ -658,7 +692,7 @@ export function WatchRoom({
 
     if (movie.sourceType === 'youtube') {
       activeFileIdRef.current = movie.fileId;
-      if (!isHost) streamBridgeRef.current.setMovie(null);
+      streamBridgeRef.current.setMovie(null);
       setMediaError(null);
       setMediaErrorKind(null);
       setDuration(movie.duration || 0);
@@ -669,7 +703,7 @@ export function WatchRoom({
 
     if (movie.sourceType === 'screen') {
       activeFileIdRef.current = movie.fileId;
-      if (!isHost) streamBridgeRef.current.setMovie(null);
+      streamBridgeRef.current.setMovie(null);
       setMediaError(null);
       setMediaErrorKind(null);
       setDuration(0);
@@ -677,9 +711,9 @@ export function WatchRoom({
       setBufferedEnd(0);
       if (video) {
         video.removeAttribute('src');
-        const stream = isHost ? screenStreamRef.current : remoteScreenStreamRef.current;
+        const stream = iOwnMovie ? screenStreamRef.current : remoteScreenStreamRef.current;
         video.srcObject = stream;
-        if (isHost) video.muted = true;
+        if (iOwnMovie) video.muted = true;
         if (stream) {
           void video.play().catch(() => {});
         }
@@ -688,8 +722,9 @@ export function WatchRoom({
     }
 
     // Standard local file / P2P movie mode
-    if (isHost) {
+    if (iOwnMovie) {
       activeFileIdRef.current = movie.fileId;
+      streamBridgeRef.current.setMovie(null);
       if (video && hostObjectUrlRef.current) {
         video.srcObject = null;
         if (video.getAttribute('src') !== hostObjectUrlRef.current) {
@@ -712,10 +747,10 @@ export function WatchRoom({
 
     const startStream = async () => {
       await streamBridgeRef.current.init();
-      const hostPeer = snapshotRef.current.participants.find((p) => p.role === 'host');
-      if (hostPeer && peerManagerRef.current) {
+      const ownerId = getSourceOwnerId(snapshotRef.current);
+      if (ownerId && ownerId !== selfId && peerManagerRef.current) {
         streamBridgeRef.current.setHostSender((msg) =>
-          peerManagerRef.current!.sendControlMessage(hostPeer.id, msg),
+          peerManagerRef.current!.sendControlMessage(ownerId, msg),
         );
       }
       if (videoRef.current) {
@@ -725,7 +760,7 @@ export function WatchRoom({
       }
     };
     void startStream();
-  }, [isHost, snapshot.movie?.fileId, snapshot.movie?.sourceType]);
+  }, [selfId, snapshot.movie?.fileId, snapshot.movie?.sourceType, snapshot.sourceOwnerId]);
 
   // Bind HTML5 <video> lifecycle events
   useEffect(() => {
@@ -780,7 +815,8 @@ export function WatchRoom({
       }, 900);
     };
     const onEnded = () => {
-      if (isHost && snapshotRef.current.playback.status === 'playing') {
+      const iOwn = getSourceOwnerId(snapshotRef.current) === selfId;
+      if ((isHost || iOwn) && snapshotRef.current.playback.status === 'playing') {
         socket.emit('playback:command', { action: 'ended' });
       }
     };
@@ -788,15 +824,16 @@ export function WatchRoom({
       const movie = snapshotRef.current.movie;
       if (!movie) return;
       const code = video.error?.code;
+      const iOwn = getSourceOwnerId(snapshotRef.current) === selfId;
       const isTransportIssue =
-        !isHost &&
+        !iOwn &&
         (code === MediaError.MEDIA_ERR_NETWORK ||
           !streamBridgeRef.current.hasHostSender() ||
           streamBridgeRef.current.hasRecentTransportError(8_000));
 
       if (isTransportIssue) {
         setMediaErrorKind('transport');
-        setMediaError('Lost connection to the host for a moment. Trying again…');
+        setMediaError('Lost connection to the video stream for a moment. Trying again…');
         return;
       }
 
@@ -829,7 +866,7 @@ export function WatchRoom({
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
     };
-  }, [getBufferAhead, isHost, socket, snapshot.movie?.sourceType]);
+  }, [getBufferAhead, isHost, selfId, socket, snapshot.movie?.sourceType]);
 
   // Drift check & diagnostics collection loop (every 1.5s)
   useEffect(() => {
@@ -867,13 +904,13 @@ export function WatchRoom({
             }
           }
         } else if (
-          !isHost &&
+          getSourceOwnerId(snapshotRef.current) !== selfId &&
           video.error &&
           streamBridgeRef.current.hasHostSender() &&
           snapshotRef.current.hostSourceAvailable &&
           Date.now() - lastResumeAttemptAtRef.current > 2500
         ) {
-          // Recover a guest whose <video> errored during a transient transport drop once the host channel is back
+          // Recover a viewer whose <video> errored during a transient transport drop once the sender channel is back
           lastResumeAttemptAtRef.current = Date.now();
           setMediaError(null);
           setMediaErrorKind(null);
@@ -900,6 +937,7 @@ export function WatchRoom({
       const peers = peerManagerRef.current
         ? await peerManagerRef.current.collectDiagnostics()
         : [];
+      const iOwnNow = Boolean(snapshotRef.current.movie && getSourceOwnerId(snapshotRef.current) === selfId);
 
       setDiagnostics({
         clockOffsetMs: clockRef.current.offsetMs,
@@ -907,17 +945,17 @@ export function WatchRoom({
         driftMs,
         playbackRate: video?.playbackRate ?? 1,
         bufferSeconds,
-        cacheBytes: isHost ? 0 : streamBridgeRef.current.getCacheBytes(),
-        activeTransfers: isHost
+        cacheBytes: iOwnNow ? 0 : streamBridgeRef.current.getCacheBytes(),
+        activeTransfers: iOwnNow
           ? fileSenderRef.current.getActiveTransferCount()
           : streamBridgeRef.current.getActiveTransferCount(),
-        streamMode: !snapshotRef.current.movie ? 'idle' : isHost ? 'host-local' : 'p2p-sw',
+        streamMode: !snapshotRef.current.movie ? 'idle' : iOwnNow ? 'host-local' : 'p2p-sw',
         peers,
       });
     }, 1500);
 
     return () => clearInterval(timer);
-  }, [getBufferAhead, isHost]);
+  }, [getBufferAhead, selfId]);
 
   // Actions
   const handlePlayPause = useCallback(
@@ -973,7 +1011,8 @@ export function WatchRoom({
     (targetSec: number) => {
       const movie = snapshotRef.current.movie;
       if (!movie || movie.sourceType === 'screen') return;
-      if (!isHost && (!movie.sourceType || movie.sourceType === 'file')) {
+      const iOwn = getSourceOwnerId(snapshotRef.current) === selfId;
+      if (!iOwn && (!movie.sourceType || movie.sourceType === 'file')) {
         streamBridgeRef.current.cancelAll();
       }
       if (videoRef.current) {
@@ -990,7 +1029,7 @@ export function WatchRoom({
         clientRevision: snapshotRef.current.playback.revision,
       });
     },
-    [isHost, socket],
+    [selfId, socket],
   );
 
   const handleForceResume = useCallback(() => {
@@ -1002,7 +1041,6 @@ export function WatchRoom({
 
   const handleSelectMovieFile = useCallback(
     async (file: File) => {
-      if (!isHost) return;
       setInspectingMovie(true);
       setMoviePickerError(null);
       let stagedUrl: string | null = null;
@@ -1012,8 +1050,10 @@ export function WatchRoom({
         stagedUrl = URL.createObjectURL(file);
 
         const currentMovie = snapshotRef.current.movie;
+        const iOwnCurrent = Boolean(currentMovie && getSourceOwnerId(snapshotRef.current) === selfId);
         const isReselectFlow = Boolean(
-          currentMovie &&
+          iOwnCurrent &&
+            currentMovie &&
             (!currentMovie.sourceType || currentMovie.sourceType === 'file') &&
             !hostLocalFileRef.current,
         );
@@ -1064,7 +1104,13 @@ export function WatchRoom({
           }
         }
 
-        // Request server approval first; keep the previous working movie intact if rejected
+        // Pre-stage on fileSender before emitting movie:set so viewers receiving room:snapshot
+        // ahead of our ack don't hit a transient "movie no longer active" range_error.
+        const prevLocalFile = hostLocalFileRef.current;
+        const prevMovieMeta = currentMovie;
+        fileSenderRef.current.setFile(file, meta.fileId, meta.mimeType);
+
+        // Request server approval; restore previous movie sender if rejected
         const ack = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
           socket.emit('movie:set', meta, (res?: { ok: boolean; error?: string }) => {
             resolve(res ?? { ok: false, error: 'No response from server.' });
@@ -1072,6 +1118,11 @@ export function WatchRoom({
         });
 
         if (!ack.ok) {
+          fileSenderRef.current.setFile(
+            prevLocalFile,
+            prevMovieMeta?.fileId ?? null,
+            prevMovieMeta?.mimeType ?? 'video/mp4',
+          );
           if (stagedUrl) {
             URL.revokeObjectURL(stagedUrl);
             stagedUrl = null;
@@ -1094,7 +1145,6 @@ export function WatchRoom({
         hostObjectUrlRef.current = urlToCommit;
         hostLocalFileRef.current = file;
         setHostHasLocalFile(true);
-        fileSenderRef.current.setFile(file, meta.fileId, meta.mimeType);
 
         // Clear previous movie subtitles & delay and notify guests
         setSubtitleBinding(null);
@@ -1137,12 +1187,11 @@ export function WatchRoom({
         setInspectingMovie(false);
       }
     },
-    [isHost, pushToast, socket, stopLocalScreenTracks],
+    [pushToast, selfId, socket, stopLocalScreenTracks],
   );
 
   const handleSelectYouTube = useCallback(
     async (videoId: string) => {
-      if (!isHost) return;
       const meta: MovieMetadata = {
         fileId: `yt-${videoId}-${Date.now().toString(36)}`,
         name: 'YouTube Video',
@@ -1189,23 +1238,22 @@ export function WatchRoom({
       setIsPlayingLocal(false);
       pushToast('success', 'YouTube video ready for everyone.');
     },
-    [isHost, pushToast, socket, stopLocalScreenTracks],
+    [pushToast, socket, stopLocalScreenTracks],
   );
 
   const handleStopScreenShare = useCallback(() => {
-    if (!isHost) return;
+    const iOwn = getSourceOwnerId(snapshotRef.current) === selfId;
     stopLocalScreenTracks(true);
-    if (videoRef.current) {
+    if (videoRef.current && iOwn) {
       videoRef.current.srcObject = null;
     }
-    if (snapshotRef.current.movie?.sourceType === 'screen') {
+    if (iOwn && snapshotRef.current.movie?.sourceType === 'screen') {
       socket.emit('movie:set', null);
       pushToast('info', 'Stopped sharing your screen.');
     }
-  }, [isHost, pushToast, socket, stopLocalScreenTracks]);
+  }, [pushToast, selfId, socket, stopLocalScreenTracks]);
 
   const handleStartScreenShare = useCallback(async () => {
-    if (!isHost) return;
     if (!navigator.mediaDevices?.getDisplayMedia) {
       pushToast('error', 'Screen sharing isn’t supported in this browser. Try Chrome or Edge.');
       return;
@@ -1285,7 +1333,7 @@ export function WatchRoom({
       void videoRef.current.play().catch(() => {});
     }
     pushToast('success', 'Sharing your screen.');
-  }, [handleStopScreenShare, isHost, pushToast, socket, stopLocalScreenTracks]);
+  }, [handleStopScreenShare, pushToast, socket, stopLocalScreenTracks]);
 
   const handleCast = useCallback(async () => {
     const movie = snapshotRef.current.movie;
@@ -1355,7 +1403,7 @@ export function WatchRoom({
         setSubtitleBinding({ fileId: activeMovie.fileId, track });
         setSubtitlesEnabled(true);
         setSubtitleDelaySec(0);
-        if (isHost) {
+        if (getSourceOwnerId(snapshotRef.current) === selfId) {
           peerManagerRef.current?.broadcastControlMessage({
             type: 'subtitle_share',
             fileId: activeMovie.fileId,
@@ -1367,7 +1415,7 @@ export function WatchRoom({
         pushToast('error', 'Could not read subtitle file.');
       }
     },
-    [isHost, pushToast],
+    [pushToast, selfId],
   );
 
   const handleToggleMic = useCallback(async () => {
@@ -1511,6 +1559,10 @@ export function WatchRoom({
     [snapshot.participants],
   );
 
+  const sourceOwnerId = getSourceOwnerId(snapshot);
+  const isSourceOwner = Boolean(snapshot.movie && sourceOwnerId === selfId);
+  const sourceOwnerName = snapshot.participants.find((p) => p.id === sourceOwnerId)?.name;
+
   return (
     <div className="min-h-screen h-screen bg-[#08080b] text-zinc-100 flex flex-col overflow-hidden">
       {/* Top Bar */}
@@ -1541,16 +1593,14 @@ export function WatchRoom({
 
         {/* Right actions */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {isHost && (
-            <button
-              type="button"
-              onClick={() => setMoviePickerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white transition"
-            >
-              <Film className="w-3.5 h-3.5 text-orange-400" />
-              <span className="hidden sm:inline">{snapshot.movie ? 'Change movie' : 'Pick a movie'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => openMoviePicker('file')}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 border border-white/10 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-white transition"
+          >
+            <Film className="w-3.5 h-3.5 text-orange-400" />
+            <span className="hidden sm:inline">{snapshot.movie ? 'Change movie' : 'Pick a movie'}</span>
+          </button>
 
           {isHost && snapshot.inviteToken && (
             <button
@@ -1649,7 +1699,7 @@ export function WatchRoom({
                 }}
                 onToggleMute={() => setMovieMuted((m) => !m)}
                 onEnded={() => {
-                  if (isHost && snapshotRef.current.playback.status === 'playing') {
+                  if ((isHost || isSourceOwner) && snapshotRef.current.playback.status === 'playing') {
                     socket.emit('playback:command', { action: 'ended' });
                   }
                 }}
@@ -1662,6 +1712,8 @@ export function WatchRoom({
               <VideoStage
                 videoRef={videoRef}
                 isHost={isHost}
+                isSourceOwner={isSourceOwner}
+                sourceOwnerName={sourceOwnerName}
                 movie={snapshot.movie}
                 playback={snapshot.playback}
                 bufferingNames={bufferingNames}
@@ -1678,7 +1730,7 @@ export function WatchRoom({
                 mediaError={mediaError}
                 mediaErrorKind={mediaErrorKind}
                 hostSourceAvailable={
-                  isHost
+                  isSourceOwner
                     ? !snapshot.movie ||
                       snapshot.movie.sourceType === 'youtube' ||
                       (snapshot.hostSourceAvailable && hostHasLocalFile)
@@ -1691,8 +1743,10 @@ export function WatchRoom({
                   if (v > 0 && movieMuted) setMovieMuted(false);
                 }}
                 onToggleMute={() => setMovieMuted((m) => !m)}
-                onOpenMoviePicker={() => setMoviePickerOpen(true)}
-                onStopScreenShare={isHost ? handleStopScreenShare : undefined}
+                onOpenMoviePicker={() => openMoviePicker('file')}
+                onOpenYouTubePicker={() => openMoviePicker('youtube')}
+                onStartScreenShare={() => void handleStartScreenShare()}
+                onStopScreenShare={isSourceOwner ? handleStopScreenShare : undefined}
                 onCast={() => void handleCast()}
                 onToggleSubtitles={() => setSubtitlesEnabled((s) => !s)}
                 onSubtitleDelayChange={(d) => setSubtitleDelaySec((cur) => Number((cur + d).toFixed(1)))}
@@ -1816,8 +1870,9 @@ export function WatchRoom({
         open={moviePickerOpen}
         inspecting={inspectingMovie}
         selectedMovie={snapshot.movie}
+        initialTab={pickerInitialTab}
         needsReselect={
-          isHost &&
+          isSourceOwner &&
           Boolean(snapshot.movie) &&
           (!snapshot.movie?.sourceType || snapshot.movie.sourceType === 'file') &&
           !hostHasLocalFile

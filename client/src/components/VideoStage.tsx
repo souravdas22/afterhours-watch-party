@@ -21,6 +21,7 @@ import {
   Volume2,
   VolumeX,
   Upload,
+  Youtube,
 } from 'lucide-react';
 import { findActiveCue } from '../lib/subtitles';
 import { formatTime } from '../lib/formatters';
@@ -29,6 +30,8 @@ import type { MovieMetadata, PlaybackState, SubtitleTrackMeta } from '../types';
 interface Props {
   videoRef: MutableRefObject<HTMLVideoElement | null>;
   isHost: boolean;
+  isSourceOwner?: boolean;
+  sourceOwnerName?: string;
   movie: MovieMetadata | null;
   playback: PlaybackState;
   bufferingNames: string[];
@@ -50,6 +53,8 @@ interface Props {
   onVolumeChange: (v: number) => void;
   onToggleMute: () => void;
   onOpenMoviePicker: () => void;
+  onOpenYouTubePicker?: () => void;
+  onStartScreenShare?: () => void;
   onStopScreenShare?: () => void;
   onCast?: () => void;
   onToggleSubtitles: () => void;
@@ -64,6 +69,8 @@ interface Props {
 export function VideoStage({
   videoRef,
   isHost,
+  isSourceOwner,
+  sourceOwnerName,
   movie,
   playback,
   bufferingNames,
@@ -85,6 +92,8 @@ export function VideoStage({
   onVolumeChange,
   onToggleMute,
   onOpenMoviePicker,
+  onOpenYouTubePicker,
+  onStartScreenShare,
   onStopScreenShare,
   onCast,
   onToggleSubtitles,
@@ -163,6 +172,8 @@ export function VideoStage({
     onSeek(pct * effectiveDuration);
   };
 
+  const ownsSource = isSourceOwner ?? isHost;
+  const ownerLabel = sourceOwnerName || 'the host';
   const isScreenShare = movie?.sourceType === 'screen';
   const showSourceLostOverlay = Boolean(movie) && !hostSourceAvailable && !isScreenShare;
   const showBufferingOverlay =
@@ -208,23 +219,41 @@ export function VideoStage({
             <Film className="w-8 h-8 text-orange-400" />
           </div>
           <h3 className="text-lg sm:text-xl font-semibold text-white">
-            {isHost ? 'Pick a movie to get started' : 'Waiting for the host to pick a movie'}
+            Pick something to watch
           </h3>
           <p className="text-xs sm:text-sm text-zinc-400 mt-2 max-w-md leading-relaxed">
-            {isHost
-              ? 'Choose a video from your laptop and it plays right here for everyone.'
-              : 'As soon as the host picks a movie, it will start loading for you.'}
+            Anyone in the room can play a movie file, paste a YouTube link, or share their screen.
           </p>
-          {isHost && (
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               onClick={onOpenMoviePicker}
-              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-semibold text-sm px-5 py-2.5 transition shadow-lg shadow-orange-500/20"
+              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-semibold text-sm px-5 py-2.5 transition shadow-lg shadow-orange-500/20"
             >
               <Upload className="w-4 h-4" />
               <span>Pick a movie</span>
             </button>
-          )}
+            {onOpenYouTubePicker && (
+              <button
+                type="button"
+                onClick={onOpenYouTubePicker}
+                className="inline-flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-sm px-4 py-2.5 transition"
+              >
+                <Youtube className="w-4 h-4 text-rose-400" />
+                <span>YouTube</span>
+              </button>
+            )}
+            {onStartScreenShare && (
+              <button
+                type="button"
+                onClick={onStartScreenShare}
+                className="inline-flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-sm px-4 py-2.5 transition"
+              >
+                <MonitorUp className="w-4 h-4 text-purple-300" />
+                <span>Share screen</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -247,28 +276,42 @@ export function VideoStage({
           <div className="glass-panel rounded-2xl px-6 py-5 max-w-md flex flex-col items-center gap-3 border-amber-500/30 shadow-2xl">
             <Film className="w-7 h-7 text-amber-400" />
             <div className="text-sm font-semibold text-white">
-              {isHost
+              {ownsSource
                 ? 'Pick your movie file again'
-                : 'Waiting for the host to pick the file again'}
+                : `Waiting for ${ownerLabel} to pick the file again`}
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              {isHost
+              {ownsSource
                 ? `Refreshing cleared access to "${movie?.name}". Pick it again to continue at ${formatTime(playback.position)}, or choose a different video.`
-                : `Paused at ${formatTime(playback.position)} while the host picks the movie file again.`}
+                : `Paused at ${formatTime(playback.position)} while ${ownerLabel} picks the movie file again.`}
             </p>
-            {isHost && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onOpenMoviePicker();
-                }}
-                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-4 py-2 transition"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Pick file again</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {ownsSource ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenMoviePicker();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-4 py-2 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Pick file again</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenMoviePicker();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium text-xs px-4 py-2 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Pick something else</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -337,7 +380,7 @@ export function VideoStage({
           <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600/90 px-2.5 py-1 text-[11px] font-semibold text-white shadow-lg">
             <MonitorUp className="w-3 h-3" /> Live screen
           </span>
-          {isHost && onStopScreenShare && (
+          {ownsSource && onStopScreenShare && (
             <button
               type="button"
               onClick={(e) => {
