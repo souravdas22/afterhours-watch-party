@@ -1,0 +1,11 @@
+node_modules/
+dist-server/
+client/dist/
+.env
+.env.local
+*.log
+test-results/
+playwright-report/
+tests/e2e/fixtures/*.mp4
+.DS_Store
+Thumbs.db

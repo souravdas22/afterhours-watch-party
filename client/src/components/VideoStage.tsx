@@ -1,0 +1,546 @@
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type MouseEvent,
+} from 'react';
+import {
+  Film,
+  Loader2,
+  Maximize,
+  Minimize,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Subtitles,
+  Volume2,
+  VolumeX,
+  Upload,
+} from 'lucide-react';
+import { findActiveCue } from '../lib/subtitles';
+import { formatTime } from '../lib/formatters';
+import type { MovieMetadata, PlaybackState, SubtitleTrackMeta } from '../types';
+
+interface Props {
+  videoRef: MutableRefObject<HTMLVideoElement | null>;
+  isHost: boolean;
+  movie: MovieMetadata | null;
+  playback: PlaybackState;
+  bufferingNames: string[];
+  currentTime: number;
+  duration: number;
+  bufferedEnd: number;
+  isPlayingLocal: boolean;
+  movieVolume: number;
+  movieMuted: boolean;
+  ducked: boolean;
+  subtitleTrack: SubtitleTrackMeta | null;
+  subtitlesEnabled: boolean;
+  subtitleDelaySec: number;
+  mediaError: string | null;
+  mediaErrorKind?: 'transport' | 'decode' | null;
+  hostSourceAvailable: boolean;
+  onPlayPause: (intent?: 'play' | 'pause') => void;
+  onSeek: (targetSec: number) => void;
+  onVolumeChange: (v: number) => void;
+  onToggleMute: () => void;
+  onOpenMoviePicker: () => void;
+  onToggleSubtitles: () => void;
+  onSubtitleDelayChange: (delta: number) => void;
+  onLoadSubtitleFile: (file: File) => void;
+  onForceResume: () => void;
+  theatreMode: boolean;
+  onToggleTheatre: () => void;
+  onUserInteraction: () => void;
+}
+
+export function VideoStage({
+  videoRef,
+  isHost,
+  movie,
+  playback,
+  bufferingNames,
+  currentTime,
+  duration,
+  bufferedEnd,
+  isPlayingLocal,
+  movieVolume,
+  movieMuted,
+  ducked,
+  subtitleTrack,
+  subtitlesEnabled,
+  subtitleDelaySec,
+  mediaError,
+  mediaErrorKind = null,
+  hostSourceAvailable,
+  onPlayPause,
+  onSeek,
+  onVolumeChange,
+  onToggleMute,
+  onOpenMoviePicker,
+  onToggleSubtitles,
+  onSubtitleDelayChange,
+  onLoadSubtitleFile,
+  onForceResume,
+  theatreMode,
+  onToggleTheatre,
+  onUserInteraction,
+}: Props) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const subInputRef = useRef<HTMLInputElement>(null);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showSubMenu, setShowSubMenu] = useState(false);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const effectiveDuration = duration || movie?.duration || 0;
+  const progressPct = effectiveDuration > 0 ? Math.min(100, (currentTime / effectiveDuration) * 100) : 0;
+  const bufferedPct = effectiveDuration > 0 ? Math.min(100, (bufferedEnd / effectiveDuration) * 100) : 0;
+
+  const activeCue =
+    subtitlesEnabled && subtitleTrack
+      ? findActiveCue(subtitleTrack.cues, currentTime, subtitleDelaySec)
+      : null;
+
+  const scheduleHide = () => {
+    setControlsVisible(true);
+    if (hideTimerRef.current !== null) clearTimeout(hideTimerRef.current);
+    if (isPlayingLocal && !showSubMenu) {
+      hideTimerRef.current = window.setTimeout(() => setControlsVisible(false), 3200);
+    }
+  };
+
+  useEffect(() => {
+    scheduleHide();
+    return () => {
+      if (hideTimerRef.current !== null) clearTimeout(hideTimerRef.current);
+    };
+  }, [isPlayingLocal, showSubMenu]);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const el = containerRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      await el.requestFullscreen().catch(() => {});
+    } else {
+      await document.exitFullscreen().catch(() => {});
+    }
+  };
+
+  const togglePiP = async () => {
+    const v = videoRef.current;
+    if (!v || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else {
+        await v.requestPictureInPicture();
+      }
+    } catch {
+      // ignore PiP denial
+    }
+  };
+
+  const handleScrub = (e: MouseEvent<HTMLDivElement>) => {
+    if (effectiveDuration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    onSeek(pct * effectiveDuration);
+  };
+
+  const showSourceLostOverlay = Boolean(movie) && !hostSourceAvailable;
+  const showBufferingOverlay =
+    Boolean(movie) &&
+    hostSourceAvailable &&
+    (playback.status === 'buffering' || bufferingNames.length > 0);
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={scheduleHide}
+      onTouchStart={scheduleHide}
+      onClick={() => onUserInteraction()}
+      className={`relative w-full bg-black overflow-hidden group select-none ${
+        isFullscreen
+          ? 'h-screen rounded-none'
+          : theatreMode
+            ? 'aspect-video max-h-[82vh] rounded-none sm:rounded-2xl'
+            : 'aspect-video max-h-[75vh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
+      }`}
+    >
+      {/* Underlying HTML5 video */}
+      <video
+        ref={videoRef}
+        playsInline
+        preload="auto"
+        className={`w-full h-full object-contain bg-black ${movie ? 'opacity-100' : 'opacity-0'}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (movie) onPlayPause();
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          if (movie) void toggleFullscreen();
+        }}
+      />
+
+      {/* Empty state when no movie is selected */}
+      {!movie && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-zinc-950 via-[#0a0a0f] to-black">
+          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-orange-500/20 to-purple-500/20 border border-white/10 flex items-center justify-center mb-4">
+            <Film className="w-8 h-8 text-orange-400" />
+          </div>
+          <h3 className="text-lg sm:text-xl font-semibold text-white">
+            {isHost ? 'Pick a movie to get started' : 'Waiting for the host to pick a movie'}
+          </h3>
+          <p className="text-xs sm:text-sm text-zinc-400 mt-2 max-w-md leading-relaxed">
+            {isHost
+              ? 'Choose a video from your laptop and it plays right here for everyone.'
+              : 'As soon as the host picks a movie, it will start loading for you.'}
+          </p>
+          {isHost && (
+            <button
+              type="button"
+              onClick={onOpenMoviePicker}
+              className="mt-5 inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-semibold text-sm px-5 py-2.5 transition shadow-lg shadow-orange-500/20"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Pick a movie</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Subtitle overlay */}
+      {activeCue && (
+        <div
+          className={`pointer-events-none absolute left-1/2 -translate-x-1/2 px-4 text-center max-w-[88%] transition-all duration-200 ${
+            controlsVisible ? 'bottom-20 sm:bottom-24' : 'bottom-6 sm:bottom-10'
+          }`}
+        >
+          <span className="inline-block whitespace-pre-line rounded-lg bg-black/75 px-3.5 py-1.5 text-sm sm:text-lg lg:text-xl font-medium text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)] leading-snug">
+            {activeCue.text}
+          </span>
+        </div>
+      )}
+
+      {/* Host movie source missing overlay (e.g., after host page refresh) */}
+      {showSourceLostOverlay && (
+        <div className="pointer-events-auto absolute inset-0 bg-black/75 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center z-10">
+          <div className="glass-panel rounded-2xl px-6 py-5 max-w-md flex flex-col items-center gap-3 border-amber-500/30 shadow-2xl">
+            <Film className="w-7 h-7 text-amber-400" />
+            <div className="text-sm font-semibold text-white">
+              {isHost
+                ? 'Pick your movie file again'
+                : 'Waiting for the host to pick the file again'}
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              {isHost
+                ? `Refreshing cleared access to "${movie?.name}". Pick it again to continue at ${formatTime(playback.position)}, or choose a different video.`
+                : `Paused at ${formatTime(playback.position)} while the host picks the movie file again.`}
+            </p>
+            {isHost && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenMoviePicker();
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 font-semibold text-xs px-4 py-2 transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Pick file again</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Buffering overlay */}
+      {showBufferingOverlay && !mediaError && (
+        <div className="pointer-events-auto absolute inset-0 bg-black/55 backdrop-blur-[2px] flex flex-col items-center justify-center p-4 text-center">
+          <div className="glass-panel rounded-2xl px-6 py-4 flex flex-col items-center gap-2.5 shadow-2xl">
+            <Loader2 className="w-7 h-7 text-orange-400 animate-spin" />
+            <div className="text-sm font-medium text-white">
+              {bufferingNames.length > 0
+                ? `Waiting for ${bufferingNames.join(', ')} to catch up…`
+                : 'Loading…'}
+            </div>
+            <div className="text-xs text-zinc-400">
+              You can keep talking while everyone catches up.
+            </div>
+            {isHost ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onForceResume();
+                }}
+                className="mt-1 text-xs font-medium text-orange-300 hover:text-orange-200 border border-orange-500/30 bg-orange-500/10 hover:bg-orange-500/20 rounded-lg px-3 py-1.5 transition"
+              >
+                Keep playing anyway
+              </button>
+            ) : (
+              <div className="text-[11px] text-zinc-500">
+                The host can keep playing if this gets stuck.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Media error overlay (distinguishes temporary transport recovery vs real decode incompatibility) */}
+      {mediaError && movie && !showSourceLostOverlay && (
+        <div className="absolute inset-0 bg-black/80 flex items-center justify-center p-6 text-center">
+          <div
+            className={`glass-panel rounded-2xl p-5 max-w-md space-y-2 ${
+              mediaErrorKind === 'transport' ? 'border-amber-500/30' : 'border-rose-500/30'
+            }`}
+          >
+            <div
+              className={`text-sm font-semibold flex items-center justify-center gap-2 ${
+                mediaErrorKind === 'transport' ? 'text-amber-300' : 'text-rose-300'
+              }`}
+            >
+              {mediaErrorKind === 'transport' && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>
+                {mediaErrorKind === 'transport'
+                  ? 'Reconnecting video…'
+                  : 'Couldn’t play this video'}
+              </span>
+            </div>
+            <p className="text-xs text-zinc-300 leading-relaxed">{mediaError}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Auto-hiding bottom control bar */}
+      {movie && (
+        <div
+          className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent pt-12 pb-3 px-3 sm:px-5 transition-opacity duration-300 ${
+            controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Timeline bar */}
+          <div
+            role="slider"
+            aria-label="Seek timeline"
+            aria-valuemin={0}
+            aria-valuemax={Math.floor(effectiveDuration)}
+            aria-valuenow={Math.floor(currentTime)}
+            tabIndex={0}
+            onClick={handleScrub}
+            className="relative h-5 flex items-center cursor-pointer group/bar"
+          >
+            <div className="w-full h-1 group-hover/bar:h-1.5 bg-white/20 rounded-full overflow-hidden transition-all relative">
+              {/* Buffered progress */}
+              <div
+                className="absolute inset-y-0 left-0 bg-white/35 transition-all duration-300"
+                style={{ width: `${bufferedPct}%` }}
+              />
+              {/* Played progress */}
+              <div
+                className="absolute inset-y-0 left-0 bg-gradient-to-r from-orange-500 to-amber-400"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <div
+              className="absolute w-3 h-3 rounded-full bg-orange-400 shadow-[0_0_10px_rgba(249,115,22,0.8)] -translate-x-1/2 opacity-0 group-hover/bar:opacity-100 transition-opacity pointer-events-none"
+              style={{ left: `${progressPct}%` }}
+            />
+          </div>
+
+          {/* Control buttons row */}
+          <div className="flex items-center justify-between gap-2 mt-1">
+            {/* Left controls */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              <button
+                type="button"
+                onClick={() => onPlayPause(isPlayingLocal ? 'pause' : 'play')}
+                className="p-2 rounded-xl text-white hover:bg-white/10 transition"
+                aria-label={isPlayingLocal ? 'Pause' : 'Play'}
+              >
+                {isPlayingLocal ? <Pause className="w-5 h-5 fill-white" /> : <Play className="w-5 h-5 fill-white" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSeek(Math.max(0, currentTime - 10))}
+                className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                aria-label="Seek back 10 seconds"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSeek(Math.min(effectiveDuration || currentTime + 10, currentTime + 10))}
+                className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                aria-label="Seek forward 10 seconds"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+
+              {/* Volume */}
+              <div className="flex items-center gap-1.5 group/vol">
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className="p-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 transition"
+                  aria-label={movieMuted ? 'Unmute movie' : 'Mute movie'}
+                >
+                  {movieMuted || movieVolume === 0 ? (
+                    <VolumeX className="w-4 h-4 text-rose-400" />
+                  ) : (
+                    <Volume2 className="w-4 h-4" />
+                  )}
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={movieMuted ? 0 : movieVolume}
+                  onChange={(e) => onVolumeChange(Number(e.target.value))}
+                  className="cinema-slider hidden sm:block w-16 md:w-24"
+                  aria-label="Movie volume"
+                />
+                {ducked && (
+                  <span className="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-200">
+                    Ducked
+                  </span>
+                )}
+              </div>
+
+              {/* Timestamp */}
+              <span className="ml-1 text-xs font-mono-num text-zinc-300 whitespace-nowrap">
+                {formatTime(currentTime)}{' '}
+                <span className="text-zinc-500">/ {formatTime(effectiveDuration)}</span>
+              </span>
+            </div>
+
+            {/* Right controls */}
+            <div className="flex items-center gap-1 relative">
+              {/* Subtitle menu */}
+              <input
+                ref={subInputRef}
+                type="file"
+                accept=".srt,.vtt,text/vtt"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onLoadSubtitleFile(file);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowSubMenu((s) => !s)}
+                className={`p-2 rounded-xl transition ${
+                  subtitlesEnabled && subtitleTrack
+                    ? 'text-orange-400 bg-orange-500/15'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                }`}
+                aria-label="Subtitle settings"
+              >
+                <Subtitles className="w-4 h-4" />
+              </button>
+
+              {showSubMenu && (
+                <div className="absolute right-0 bottom-12 w-56 glass-panel rounded-xl p-3 space-y-2.5 text-xs shadow-2xl z-30">
+                  <div className="font-semibold text-white">Subtitles</div>
+                  <button
+                    type="button"
+                    onClick={() => subInputRef.current?.click()}
+                    className="w-full rounded-lg bg-white/8 hover:bg-white/15 px-2.5 py-1.5 text-zinc-200 text-left transition"
+                  >
+                    + Add .srt / .vtt file
+                  </button>
+                  {subtitleTrack && (
+                    <>
+                      <label className="flex items-center justify-between cursor-pointer pt-1">
+                        <span className="text-zinc-300 truncate pr-2">{subtitleTrack.label}</span>
+                        <input
+                          type="checkbox"
+                          checked={subtitlesEnabled}
+                          onChange={onToggleSubtitles}
+                          className="accent-orange-500"
+                        />
+                      </label>
+                      <div className="flex items-center justify-between pt-1 border-t border-white/10">
+                        <span className="text-zinc-400">Delay</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onSubtitleDelayChange(-0.5)}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20"
+                          >
+                            -0.5s
+                          </button>
+                          <span className="font-mono-num text-zinc-200 w-10 text-center">
+                            {subtitleDelaySec >= 0 ? '+' : ''}
+                            {subtitleDelaySec.toFixed(1)}s
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onSubtitleDelayChange(0.5)}
+                            className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20"
+                          >
+                            +0.5s
+                          </button>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {document.pictureInPictureEnabled && (
+                <button
+                  type="button"
+                  onClick={() => void togglePiP()}
+                  className="hidden sm:inline-flex p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition"
+                  aria-label="Picture in picture"
+                >
+                  <PictureInPicture2 className="w-4 h-4" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onToggleTheatre}
+                className={`hidden lg:inline-flex px-2 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                  theatreMode
+                    ? 'bg-white/15 text-white'
+                    : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                }`}
+                title="Toggle theatre mode"
+              >
+                Theatre
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="p-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 transition"
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              >
+                {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
