@@ -227,9 +227,6 @@ export function VideoStage({
           <h3 className="text-base sm:text-xl font-semibold text-white">
             Pick something to watch
           </h3>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 sm:mt-2 max-w-md leading-relaxed">
-            Anyone in the room can play a movie file, paste a YouTube link, or share their screen.
-          </p>
           <div className="mt-4 sm:mt-5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 w-full max-w-sm sm:max-w-none">
             <button
               type="button"

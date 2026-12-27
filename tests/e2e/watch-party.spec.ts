@@ -1539,24 +1539,24 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
 
       // Open picker and verify all 3 source tabs
       await host.page.getByRole('button', { name: /Pick a movie/i }).first().click();
-      await expect(host.page.getByRole('tab', { name: 'Movie file' })).toBeVisible();
+      await expect(host.page.getByRole('tab', { name: 'File' })).toBeVisible();
       await expect(host.page.getByRole('tab', { name: 'YouTube' })).toBeVisible();
-      await expect(host.page.getByRole('tab', { name: 'Screen share' })).toBeVisible();
+      await expect(host.page.getByRole('tab', { name: 'Screen' })).toBeVisible();
 
-      // 2. Screen share tab shows device/tab audio option and Share screen CTA
-      await host.page.getByRole('tab', { name: 'Screen share' }).click();
-      await expect(host.page.getByText('Share device / tab audio')).toBeVisible();
+      // 2. Screen tab shows Include audio toggle and Share screen button
+      await host.page.getByRole('tab', { name: 'Screen' }).click();
+      await expect(host.page.getByText('Include audio')).toBeVisible();
       await expect(host.page.getByRole('button', { name: 'Share screen' }).last()).toBeVisible();
 
       // 3. YouTube tab rejects invalid link, accepts valid link and syncs room to YouTube mode
       await host.page.getByRole('tab', { name: 'YouTube' }).click();
       await host.page.getByLabel('YouTube link').fill('not-a-youtube-url');
-      await host.page.getByRole('button', { name: 'Watch together' }).click();
+      await host.page.getByRole('button', { name: 'Watch', exact: true }).click();
       await expect(host.page.getByText(/valid YouTube link/i)).toBeVisible();
 
       await host.page.getByLabel('YouTube link').fill('https://youtu.be/dQw4w9WgXcQ');
       await expect(host.page.getByAltText('YouTube video preview')).toBeVisible();
-      await host.page.getByRole('button', { name: 'Watch together' }).click();
+      await host.page.getByRole('button', { name: 'Watch', exact: true }).click();
 
       for (const p of [host.page, guest.page]) {
         await expect(p.getByText('YouTube Video').first()).toBeVisible({ timeout: 10_000 });
@@ -1565,7 +1565,7 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
 
       // 4. Guest (not just host!) switches back from YouTube to a local movie file -> host streams from guest!
       await guest.page.getByRole('button', { name: /Change movie/i }).click();
-      await guest.page.getByRole('tab', { name: 'Movie file' }).click();
+      await guest.page.getByRole('tab', { name: 'File' }).click();
       await guest.page.locator('input[type="file"][accept*="video"]').setInputFiles({
         name: 'guest-shared.webm',
         mimeType: 'video/webm',

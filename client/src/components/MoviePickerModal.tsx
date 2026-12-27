@@ -123,9 +123,9 @@ export function MoviePickerModal({
         <div className="flex rounded-xl bg-white/5 p-1 mb-4 gap-1" role="tablist">
           {(
             [
-              ['file', 'Movie file', Film],
+              ['file', 'File', Film],
               ['youtube', 'YouTube', Youtube],
-              ['screen', 'Screen share', MonitorUp],
+              ['screen', 'Screen', MonitorUp],
             ] as const
           ).map(([id, label, Icon]) => (
             <button
@@ -137,13 +137,13 @@ export function MoviePickerModal({
                 setTab(id);
                 setYtError(null);
               }}
-              className={`flex-1 py-2 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition ${
+              className={`flex-1 py-2 px-2 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
                 tab === id
                   ? 'bg-orange-500 text-zinc-950 shadow-sm'
                   : 'text-zinc-400 hover:text-zinc-100'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{label}</span>
             </button>
           ))}
@@ -151,19 +151,11 @@ export function MoviePickerModal({
 
         {tab === 'file' && (
           <>
-            <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
-              {needsReselect && selectedMovie ? (
-                <>
-                  Pick <strong className="text-orange-200">{selectedMovie.name}</strong> ({formatBytes(selectedMovie.size)}) again to
-                  carry on where you left off, or choose another video to switch for everyone.
-                </>
-              ) : (
-                <>
-                  The file stays on your laptop and plays for your friends as they watch.{' '}
-                  <strong className="text-zinc-200">MP4</strong> and <strong className="text-zinc-200">WebM</strong> files work best.
-                </>
-              )}
-            </p>
+            {needsReselect && selectedMovie && (
+              <p className="text-xs text-orange-200 mb-3 leading-relaxed">
+                Pick <strong>{selectedMovie.name}</strong> ({formatBytes(selectedMovie.size)}) again to continue.
+              </p>
+            )}
 
             {selectionError && (
               <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 leading-relaxed flex items-start gap-2">
@@ -209,9 +201,9 @@ export function MoviePickerModal({
                     <Upload className="w-5 h-5" />
                   </div>
                   <div className="text-sm font-medium text-white">
-                    Click to choose a video, or drop it here
+                    Drop a video or click to pick
                   </div>
-                  <div className="text-xs text-zinc-500">Works with full-length movies</div>
+                  <div className="text-xs text-zinc-500">MP4 or WebM</div>
                 </div>
               )}
             </div>
@@ -305,11 +297,6 @@ export function MoviePickerModal({
 
         {tab === 'youtube' && (
           <form onSubmit={handleYouTubeSubmit} className="space-y-4">
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Paste a YouTube link to watch it together in sync. Note: some YouTube videos don’t
-              allow playing inside other sites.
-            </p>
-
             <div>
               <label htmlFor="yt-link-input" className="block text-xs font-medium text-zinc-400 mb-1.5">
                 YouTube link
@@ -357,70 +344,66 @@ export function MoviePickerModal({
                 className="inline-flex items-center gap-1.5 text-xs font-semibold bg-orange-500 hover:bg-orange-400 text-zinc-950 rounded-xl px-4 py-2 transition"
               >
                 <Play className="w-3.5 h-3.5 fill-zinc-950" />
-                <span>Watch together</span>
+                <span>Watch</span>
               </button>
             </div>
           </form>
         )}
 
         {tab === 'screen' && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 text-center space-y-3">
-              <div className="w-12 h-12 rounded-2xl bg-purple-500/15 text-purple-300 flex items-center justify-center mx-auto">
-                <MonitorUp className="w-6 h-6" />
-              </div>
-              <div className="text-sm font-medium text-white">
-                {screenSharingActive ? 'You’re sharing your screen right now' : 'Share a tab, window, or screen'}
-              </div>
-              <p className="text-xs text-zinc-400 leading-relaxed max-w-sm mx-auto">
-                Great for watching a browser tab or showing something live. For movie files, the{' '}
-                <strong className="text-zinc-200">Movie file</strong> tab gives sharper quality.
-              </p>
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-6 text-center space-y-4">
+            <div className="w-11 h-11 rounded-2xl bg-purple-500/15 text-purple-300 flex items-center justify-center mx-auto">
+              <MonitorUp className="w-5 h-5" />
+            </div>
 
-              <label className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2 text-xs text-zinc-200 cursor-pointer select-none mx-auto">
-                <input
-                  type="checkbox"
-                  checked={includeScreenAudio}
-                  onChange={(e) => setIncludeScreenAudio(e.target.checked)}
-                  className="accent-orange-500 w-3.5 h-3.5"
-                />
-                <span>Share device / tab audio</span>
-              </label>
+            <div className="text-sm font-medium text-white">
+              {screenSharingActive ? 'Sharing your screen' : 'Share your screen'}
+            </div>
 
-              {includeScreenAudio && (
-                <p className="text-[11px] text-zinc-500 leading-relaxed max-w-sm mx-auto">
-                  In Chrome or Edge, check <strong className="text-zinc-300">Also share system audio</strong>{' '}
-                  for your whole screen or <strong className="text-zinc-300">Also share tab audio</strong>{' '}
-                  for a single tab. (Window sharing doesn’t carry sound.)
-                </p>
-              )}
-
-              <div className="pt-1 flex items-center justify-center gap-2">
-                {screenSharingActive ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStopScreenShare();
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white rounded-xl px-4 py-2.5 transition"
-                  >
-                    Stop sharing
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onStartScreenShare(includeScreenAudio);
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold bg-gradient-to-r from-purple-500 to-orange-500 hover:from-purple-400 hover:to-orange-400 text-white rounded-xl px-5 py-2.5 transition"
-                  >
-                    <MonitorUp className="w-4 h-4" />
-                    <span>Share screen</span>
-                  </button>
+            {!screenSharingActive && (
+              <div className="space-y-1.5">
+                <label className="inline-flex items-center justify-center gap-2 rounded-xl bg-white/[0.04] border border-white/10 px-3.5 py-2 text-xs text-zinc-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeScreenAudio}
+                    onChange={(e) => setIncludeScreenAudio(e.target.checked)}
+                    className="accent-orange-500 w-3.5 h-3.5"
+                  />
+                  <span>Include audio</span>
+                </label>
+                {includeScreenAudio && (
+                  <p className="text-[11px] text-zinc-500">
+                    Tick “share audio” when your browser asks.
+                  </p>
                 )}
               </div>
+            )}
+
+            <div className="flex items-center justify-center">
+              {screenSharingActive ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStopScreenShare();
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white rounded-xl px-5 py-2.5 transition"
+                >
+                  Stop sharing
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStartScreenShare(includeScreenAudio);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-gradient-to-r from-purple-500 to-orange-500 hover:from-purple-400 hover:to-orange-400 text-white rounded-xl px-5 py-2.5 transition"
+                >
+                  <MonitorUp className="w-4 h-4" />
+                  <span>Share screen</span>
+                </button>
+              )}
             </div>
           </div>
         )}
