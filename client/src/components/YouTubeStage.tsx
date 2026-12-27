@@ -228,7 +228,7 @@ export function YouTubeStage({
   const progressPct = localDuration > 0 ? Math.min(100, (localTime / localDuration) * 100) : 0;
 
   return (
-    <div className="relative w-full aspect-video max-h-[75vh] bg-black rounded-2xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 flex flex-col">
+    <div className="relative w-full aspect-video max-h-[75dvh] bg-black rounded-2xl overflow-hidden shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10 flex flex-col">
       <div className="relative flex-1 min-h-0">
         <div ref={containerRef} className="w-full h-full" />
 
@@ -250,7 +250,7 @@ export function YouTubeStage({
       </div>
 
       {/* Sync bar under YouTube embed */}
-      <div className="shrink-0 bg-[#0b0b10] border-t border-white/8 px-3 sm:px-4 py-2 flex items-center gap-2 sm:gap-3">
+      <div className="shrink-0 bg-[#0b0b10] border-t border-white/8 px-2.5 sm:px-4 py-2 flex items-center gap-1.5 sm:gap-3">
         <button
           type="button"
           onClick={() => {
@@ -293,7 +293,7 @@ export function YouTubeStage({
           </div>
         </div>
 
-        <span className="text-[11px] font-mono-num text-zinc-400 whitespace-nowrap">
+        <span className="text-[10px] sm:text-[11px] font-mono-num text-zinc-400 whitespace-nowrap">
           {formatTime(localTime)} / {formatTime(localDuration)}
         </span>
 

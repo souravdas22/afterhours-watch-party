@@ -109,21 +109,21 @@ export function LandingPage({
       </header>
 
       {/* Main hero */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-12 grid lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-        <section className="lg:col-span-7 space-y-6">
+      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-4 sm:py-12 grid lg:grid-cols-12 gap-6 lg:gap-12 items-center">
+        <section className="lg:col-span-7 space-y-4 sm:space-y-6">
           <div className="inline-flex items-center gap-2 rounded-full border border-orange-500/25 bg-orange-500/10 px-3 py-1 text-xs font-medium text-orange-300">
             <Lock className="w-3.5 h-3.5" />
             <span>Private watch room</span>
           </div>
 
-          <h1 className="font-display text-5xl sm:text-6xl lg:text-7xl leading-[1.02] tracking-tight text-white">
+          <h1 className="font-display text-4xl sm:text-6xl lg:text-7xl leading-[1.04] tracking-tight text-white">
             Watch a movie together,{' '}
             <span className="italic bg-gradient-to-r from-orange-400 via-amber-300 to-purple-400 bg-clip-text text-transparent">
               from your own couch.
             </span>
           </h1>
 
-          <p className="text-base sm:text-lg text-zinc-400 max-w-xl leading-relaxed">
+          <p className="text-sm sm:text-lg text-zinc-400 max-w-xl leading-relaxed">
             Pick a video from your laptop, paste a YouTube link, or share your screen. Watch
             together and chat over voice or text—no uploads, no accounts.
           </p>

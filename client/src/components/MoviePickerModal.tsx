@@ -101,7 +101,7 @@ export function MoviePickerModal({
       onClick={onClose}
     >
       <div
-        className="glass-panel rounded-2xl w-full max-w-lg p-5 sm:p-6 shadow-2xl animate-fade-in-up"
+        className="glass-panel rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl animate-fade-in-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">
@@ -271,7 +271,7 @@ export function MoviePickerModal({
               )}
 
             {/* Subtitle upload */}
-            <div className="mt-4 flex items-center justify-between gap-3">
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
               <input
                 ref={subRef}
                 type="file"

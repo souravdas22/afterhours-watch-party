@@ -53,7 +53,7 @@ export function VoiceSettingsModal({
       onClick={onClose}
     >
       <div
-        className="glass-panel rounded-2xl w-full max-w-md p-5 sm:p-6 shadow-2xl animate-fade-in-up"
+        className="glass-panel rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 shadow-2xl animate-fade-in-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">

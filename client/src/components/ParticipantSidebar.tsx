@@ -33,6 +33,7 @@ interface Props {
   localSpeaking: boolean;
   chatMessages: ChatMessage[];
   chatDisabled?: boolean;
+  showChat?: boolean;
   onSendChat: (text: string) => Promise<{ ok: boolean; error?: string }>;
   onCopyInvite: () => void;
   onRegenerateInvite: () => void;
@@ -54,6 +55,7 @@ export function ParticipantSidebar({
   localSpeaking,
   chatMessages,
   chatDisabled = false,
+  showChat = true,
   onSendChat,
   onCopyInvite,
   onRegenerateInvite,
@@ -100,8 +102,14 @@ export function ParticipantSidebar({
       </div>
 
       {/* Collapsible people & invite section */}
-      {peopleOpen && (
-        <div className="shrink-0 max-h-[46%] flex flex-col overflow-hidden">
+      {(peopleOpen || !showChat) && (
+        <div
+          className={
+            showChat
+              ? 'shrink-0 max-h-[46%] flex flex-col overflow-hidden'
+              : 'flex-1 min-h-0 flex flex-col overflow-hidden'
+          }
+        >
           {/* Invite section (host only — invite tokens are never exposed to guests) */}
           {isHost && hasInviteToken && (
             <div className="px-3 py-2 border-b border-white/6 flex items-center gap-1.5 shrink-0">
@@ -281,14 +289,16 @@ export function ParticipantSidebar({
         </div>
       )}
 
-      {/* Room chat pinned beside the movie */}
-      <RoomChat
-        messages={chatMessages}
-        selfId={selfId}
-        disabled={chatDisabled}
-        variant="sidebar"
-        onSend={onSendChat}
-      />
+      {/* Room chat pinned beside the movie (desktop) */}
+      {showChat && (
+        <RoomChat
+          messages={chatMessages}
+          selfId={selfId}
+          disabled={chatDisabled}
+          variant="sidebar"
+          onSend={onSendChat}
+        />
+      )}
     </aside>
   );
 
@@ -296,7 +306,7 @@ export function ParticipantSidebar({
     return (
       <div className="fixed inset-0 z-40 flex justify-end lg:hidden">
         <div className="flex-1 bg-black/60 backdrop-blur-xs" onClick={onClose} />
-        <div className="w-[min(88vw,320px)] h-full">{content}</div>
+        <div className="w-[min(90vw,320px)] h-full">{content}</div>
       </div>
     );
   }

@@ -1886,4 +1886,72 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await Promise.all(contexts.map((c) => c.close()));
     }
   });
+
+  test('mobile responsive layout (400x608): no clipping, no horizontal overflow, inline room chat, modals fit', async ({
+    browser,
+  }) => {
+    const mobile = await openContext(browser, { width: 400, height: 608 }, false, false);
+    try {
+      await mobile.page.goto('/');
+      await expect(mobile.page.getByText('Ready')).toBeVisible({ timeout: 10_000 });
+      const landingOverflow = await mobile.page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(landingOverflow).toBe(false);
+
+      await mobile.page.getByLabel('Your name').fill('Phone');
+      await mobile.page.getByRole('button', { name: 'Start Room' }).click();
+      await expect(mobile.page.getByRole('heading', { name: 'Pick something to watch' })).toBeVisible({
+        timeout: 10_000,
+      });
+
+      const roomOverflow = await mobile.page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(roomOverflow).toBe(false);
+
+      // Verify all 3 empty-stage buttons sit fully inside their stage container (no clipping!)
+      const stageHeading = mobile.page.getByRole('heading', { name: 'Pick something to watch' });
+      const stageCard = stageHeading.locator('..');
+      const cardBox = await stageCard.boundingBox();
+      expect(cardBox).not.toBeNull();
+      for (const name of ['Pick a movie', 'YouTube', 'Share screen'] as const) {
+        const btn = stageCard.getByRole('button', { name });
+        await expect(btn).toBeVisible();
+        const box = await btn.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.y).toBeGreaterThanOrEqual(cardBox!.y);
+        expect(box!.y + box!.height).toBeLessThanOrEqual(cardBox!.y + cardBox!.height + 1);
+        expect(box!.x).toBeGreaterThanOrEqual(cardBox!.x);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 1);
+      }
+
+      // Inline Room chat is visible directly below the stage on mobile (without opening drawer)
+      await expect(mobile.page.getByLabel('Room chat')).toBeVisible();
+      await mobile.page.getByLabel('Chat message').fill('Hey from phone');
+      await mobile.page.getByRole('button', { name: 'Send message' }).click();
+      await expect(mobile.page.getByText('Hey from phone')).toBeVisible({ timeout: 5_000 });
+
+      // Drawer opens cleanly for people/invite without duplicating Room chat
+      await mobile.page.getByRole('button', { name: 'Toggle participants sidebar' }).click();
+      await expect(mobile.page.getByRole('complementary').getByText('Watching now')).toBeVisible();
+      await expect(mobile.page.getByLabel('Room chat')).toHaveCount(1);
+      await mobile.page.getByRole('complementary').getByRole('button', { name: 'Close sidebar' }).click();
+
+      // Movie picker & Sound settings modals fit cleanly within 400x608 viewport
+      await mobile.page.getByRole('button', { name: /Pick a movie/i }).first().click();
+      const pickerBox = await mobile.page.getByRole('heading', { name: 'What are you watching?' }).locator('..').locator('..').boundingBox();
+      expect(pickerBox!.height).toBeLessThanOrEqual(608);
+      await mobile.page.getByRole('button', { name: 'Close movie picker' }).click();
+
+      await mobile.page.getByRole('button', { name: 'Open voice settings' }).click();
+      const voiceBox = await mobile.page.getByRole('heading', { name: 'Sound settings' }).locator('..').locator('..').boundingBox();
+      expect(voiceBox!.height).toBeLessThanOrEqual(608);
+      await mobile.page.getByRole('button', { name: 'Close voice settings' }).click();
+
+      console.log('[E2E mobile 400x608] zero overflow, unclipped stage buttons, inline chat, drawer & modals fit cleanly.');
+    } finally {
+      await mobile.context.close();
+    }
+  });
 });

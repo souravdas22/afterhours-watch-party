@@ -192,10 +192,12 @@ export function VideoStage({
       onClick={() => onUserInteraction()}
       className={`relative w-full bg-black overflow-hidden group select-none ${
         isFullscreen
-          ? 'h-screen rounded-none'
-          : theatreMode
-            ? 'aspect-video max-h-[82vh] rounded-none sm:rounded-2xl'
-            : 'aspect-video max-h-[75vh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
+          ? 'h-dvh rounded-none'
+          : !movie
+            ? 'min-h-[280px] sm:aspect-video sm:min-h-0 sm:max-h-[75vh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
+            : theatreMode
+              ? 'aspect-video max-h-[82dvh] rounded-none sm:rounded-2xl'
+              : 'aspect-video max-h-[75dvh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
       }`}
     >
       {/* Underlying HTML5 video */}
@@ -203,7 +205,9 @@ export function VideoStage({
         ref={videoRef}
         playsInline
         preload="auto"
-        className={`w-full h-full object-contain bg-black ${movie ? 'opacity-100' : 'opacity-0'}`}
+        className={`w-full h-full object-contain bg-black ${
+          movie ? 'opacity-100' : 'absolute inset-0 opacity-0 pointer-events-none'
+        }`}
         onClick={(e) => {
           e.stopPropagation();
           if (movie) onPlayPause();
@@ -216,32 +220,32 @@ export function VideoStage({
 
       {/* Empty state when no movie is selected */}
       {!movie && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-zinc-950 via-[#0a0a0f] to-black">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-orange-500/20 to-purple-500/20 border border-white/10 flex items-center justify-center mb-4">
-            <Film className="w-8 h-8 text-orange-400" />
+        <div className="relative sm:absolute sm:inset-0 flex flex-col items-center justify-center px-4 py-8 sm:p-6 text-center bg-gradient-to-b from-zinc-950 via-[#0a0a0f] to-black min-h-[280px] sm:min-h-0">
+          <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-br from-orange-500/20 to-purple-500/20 border border-white/10 flex items-center justify-center mb-3 sm:mb-4 shrink-0">
+            <Film className="w-6 h-6 sm:w-8 sm:h-8 text-orange-400" />
           </div>
-          <h3 className="text-lg sm:text-xl font-semibold text-white">
+          <h3 className="text-base sm:text-xl font-semibold text-white">
             Pick something to watch
           </h3>
-          <p className="text-xs sm:text-sm text-zinc-400 mt-2 max-w-md leading-relaxed">
+          <p className="text-xs sm:text-sm text-zinc-400 mt-1.5 sm:mt-2 max-w-md leading-relaxed">
             Anyone in the room can play a movie file, paste a YouTube link, or share their screen.
           </p>
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <div className="mt-4 sm:mt-5 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 w-full max-w-sm sm:max-w-none">
             <button
               type="button"
               onClick={onOpenMoviePicker}
-              className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-semibold text-sm px-5 py-2.5 transition shadow-lg shadow-orange-500/20"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-zinc-950 font-semibold text-xs sm:text-sm px-4 sm:px-5 py-2.5 transition shadow-lg shadow-orange-500/20"
             >
-              <Upload className="w-4 h-4" />
+              <Upload className="w-4 h-4 shrink-0" />
               <span>Pick a movie</span>
             </button>
             {onOpenYouTubePicker && (
               <button
                 type="button"
                 onClick={onOpenYouTubePicker}
-                className="inline-flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-sm px-4 py-2.5 transition"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-xs sm:text-sm px-3.5 sm:px-4 py-2.5 transition"
               >
-                <Youtube className="w-4 h-4 text-rose-400" />
+                <Youtube className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>YouTube</span>
               </button>
             )}
@@ -249,9 +253,9 @@ export function VideoStage({
               <button
                 type="button"
                 onClick={onStartScreenShare}
-                className="inline-flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-sm px-4 py-2.5 transition"
+                className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/12 text-white font-medium text-xs sm:text-sm px-3.5 sm:px-4 py-2.5 transition"
               >
-                <MonitorUp className="w-4 h-4 text-purple-300" />
+                <MonitorUp className="w-4 h-4 text-purple-300 shrink-0" />
                 <span>Share screen</span>
               </button>
             )}
@@ -411,7 +415,7 @@ export function VideoStage({
       {/* Auto-hiding bottom control bar */}
       {movie && (
         <div
-          className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent pt-12 pb-3 px-3 sm:px-5 transition-opacity duration-300 ${
+          className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/95 via-black/70 to-transparent pt-10 sm:pt-12 pb-2 sm:pb-3 px-2 sm:px-5 transition-opacity duration-300 ${
             controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
           }`}
           onClick={(e) => e.stopPropagation()}
@@ -516,7 +520,7 @@ export function VideoStage({
 
               {/* Timestamp */}
               {!isScreenShare && (
-                <span className="ml-1 text-xs font-mono-num text-zinc-300 whitespace-nowrap">
+                <span className="ml-0.5 sm:ml-1 text-[11px] sm:text-xs font-mono-num text-zinc-300 whitespace-nowrap">
                   {formatTime(currentTime)}{' '}
                   <span className="text-zinc-500">/ {formatTime(effectiveDuration)}</span>
                 </span>
@@ -551,7 +555,7 @@ export function VideoStage({
               </button>
 
               {showSubMenu && (
-                <div className="absolute right-0 bottom-12 w-56 glass-panel rounded-xl p-3 space-y-2.5 text-xs shadow-2xl z-30">
+                <div className="absolute right-0 bottom-12 w-56 max-w-[calc(100vw-2rem)] glass-panel rounded-xl p-3 space-y-2.5 text-xs shadow-2xl z-30">
                   <div className="font-semibold text-white">Subtitles</div>
                   <button
                     type="button"

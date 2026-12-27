@@ -37,6 +37,7 @@ import {
 import { DiagnosticsModal } from './DiagnosticsModal';
 import { MoviePickerModal } from './MoviePickerModal';
 import { ParticipantSidebar } from './ParticipantSidebar';
+import { RoomChat } from './RoomChat';
 import { ToastContainer } from './ToastContainer';
 import { VideoStage } from './VideoStage';
 import { VoiceSettingsModal } from './VoiceSettingsModal';
@@ -71,6 +72,9 @@ export function WatchRoom({
   const [socketConnected, setSocketConnected] = useState(socket.connected);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [theatreMode, setTheatreMode] = useState(false);
   const [moviePickerOpen, setMoviePickerOpen] = useState(false);
   const [pickerInitialTab, setPickerInitialTab] = useState<'file' | 'youtube' | 'screen'>('file');
@@ -174,6 +178,14 @@ export function WatchRoom({
   useEffect(() => {
     snapshotRef.current = snapshot;
   }, [snapshot]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setIsDesktop(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   // Helper to get buffered seconds ahead of currentTime
   const getBufferAhead = useCallback((video: HTMLVideoElement): { ahead: number; end: number } => {
@@ -1646,7 +1658,7 @@ export function WatchRoom({
   const sourceOwnerName = snapshot.participants.find((p) => p.id === sourceOwnerId)?.name;
 
   return (
-    <div className="min-h-screen h-screen bg-[#08080b] text-zinc-100 flex flex-col overflow-hidden">
+    <div className="min-h-dvh h-dvh bg-[#08080b] text-zinc-100 flex flex-col overflow-hidden">
       {/* Top Bar */}
       <header className="h-14 shrink-0 px-3 sm:px-5 border-b border-white/8 bg-[#0b0b10]/90 backdrop-blur-md flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1667,7 +1679,7 @@ export function WatchRoom({
                 </span>
               )}
             </div>
-            <div className="text-[11px] text-zinc-400 truncate max-w-[40vw] sm:max-w-[280px]">
+            <div className="text-[11px] text-zinc-400 truncate max-w-[36vw] sm:max-w-[280px]">
               {snapshot.movie ? snapshot.movie.name : 'No movie picked'}
             </div>
           </div>
@@ -1718,7 +1730,7 @@ export function WatchRoom({
             aria-label="Toggle participants sidebar"
           >
             <Users className="w-4 h-4" />
-            <span className="font-mono-num hidden sm:inline">
+            <span className="font-mono-num text-[11px] sm:text-xs">
               {snapshot.maxParticipants > 0
                 ? `${snapshot.participants.filter((p) => p.connected).length}/${snapshot.maxParticipants}`
                 : snapshot.participants.filter((p) => p.connected).length}
@@ -1740,11 +1752,11 @@ export function WatchRoom({
       {/* Main Content Area */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Stage column */}
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto p-3 sm:p-5 lg:p-6 cinema-backdrop">
+        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto p-2.5 sm:p-5 lg:p-6 cinema-backdrop">
           <div
-            className={`w-full mx-auto flex-1 flex flex-col justify-center gap-4 ${
-              theatreMode ? 'max-w-none' : 'max-w-6xl'
-            }`}
+            className={`w-full mx-auto flex-1 flex flex-col ${
+              isDesktop ? 'justify-center gap-4' : 'justify-start gap-3 pb-2'
+            } ${theatreMode ? 'max-w-none' : 'max-w-6xl'}`}
           >
             {snapshot.movie?.sourceType === 'youtube' && snapshot.movie.youtubeId ? (
               <YouTubeStage
@@ -1912,6 +1924,17 @@ export function WatchRoom({
                 )}
               </div>
             </div>
+
+            {/* Inline room chat below the movie on mobile/tablet (< lg) */}
+            {!isDesktop && (
+              <RoomChat
+                messages={chatMessages}
+                selfId={selfId}
+                disabled={!socketConnected}
+                variant="below"
+                onSend={handleSendChat}
+              />
+            )}
           </div>
         </main>
 
@@ -1928,6 +1951,7 @@ export function WatchRoom({
           localSpeaking={localSpeaking}
           chatMessages={chatMessages}
           chatDisabled={!socketConnected}
+          showChat={isDesktop}
           onSendChat={handleSendChat}
           onCopyInvite={() => void handleCopyInvite()}
           onRegenerateInvite={handleRegenerateInvite}
@@ -1940,7 +1964,7 @@ export function WatchRoom({
         />
       </div>
 
-      {/* Mobile slide-over participant & chat drawer */}
+      {/* Mobile slide-over participant drawer (chat sits inline below the movie) */}
       <ParticipantSidebar
         open={mobileDrawerOpen}
         isMobileDrawer
@@ -1954,6 +1978,7 @@ export function WatchRoom({
         localSpeaking={localSpeaking}
         chatMessages={chatMessages}
         chatDisabled={!socketConnected}
+        showChat={false}
         onSendChat={handleSendChat}
         onCopyInvite={() => void handleCopyInvite()}
         onRegenerateInvite={handleRegenerateInvite}

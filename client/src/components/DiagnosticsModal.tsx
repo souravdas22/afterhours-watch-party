@@ -24,7 +24,7 @@ export function DiagnosticsModal({ open, diagnostics, movie, guestCount, onClose
       onClick={onClose}
     >
       <div
-        className="glass-panel rounded-2xl w-full max-w-2xl p-5 sm:p-6 shadow-2xl max-h-[88vh] overflow-y-auto animate-fade-in-up"
+        className="glass-panel rounded-2xl w-full max-w-2xl p-4 sm:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto animate-fade-in-up"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">

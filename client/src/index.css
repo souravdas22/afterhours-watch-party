@@ -12,6 +12,7 @@
   body,
   #root {
     height: 100%;
+    min-height: 100dvh;
     background-color: #08080b;
     color: #f4f4f5;
     font-family: var(--font-sans);
@@ -80,6 +81,14 @@ input[type='range'].cinema-slider::-webkit-slider-thumb {
 
 input[type='range'].cinema-slider::-webkit-slider-thumb:hover {
   transform: scale(1.2);
+}
+
+@media (pointer: coarse) {
+  input[type='range'].cinema-slider::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+  }
 }
 
 /* Thin scrollbar */
