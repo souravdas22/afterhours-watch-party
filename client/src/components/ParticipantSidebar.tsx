@@ -39,6 +39,7 @@ interface Props {
   showChat?: boolean;
   localCamStream: MediaStream | null;
   remoteCamStreams: Record<string, MediaStream | null>;
+  localCamEnabled: boolean;
   onSendChat: (text: string) => Promise<{ ok: boolean; error?: string }>;
   onCopyInvite: () => void;
   onRegenerateInvite: () => void;
@@ -63,6 +64,7 @@ export function ParticipantSidebar({
   showChat = true,
   localCamStream,
   remoteCamStreams,
+  localCamEnabled,
   onSendChat,
   onCopyInvite,
   onRegenerateInvite,
@@ -374,6 +376,7 @@ export function ParticipantSidebar({
               localCamStream={localCamStream}
               remoteCamStreams={remoteCamStreams}
               localSpeaking={localSpeaking}
+              localCamEnabled={localCamEnabled}
             />
           )}
         </div>

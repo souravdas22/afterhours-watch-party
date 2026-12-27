@@ -2242,6 +2242,7 @@ export function WatchRoom({
                       localCamStream={localCamStream}
                       remoteCamStreams={remoteCamStreams}
                       localSpeaking={localSpeaking}
+                      localCamEnabled={camEnabled}
                     />
                   </div>
                 )}
@@ -2266,6 +2267,7 @@ export function WatchRoom({
           showChat={isDesktop}
           localCamStream={localCamStream}
           remoteCamStreams={remoteCamStreams}
+          localCamEnabled={camEnabled}
           onSendChat={handleSendChat}
           onCopyInvite={() => void handleCopyInvite()}
           onRegenerateInvite={handleRegenerateInvite}
@@ -2295,6 +2297,7 @@ export function WatchRoom({
         showChat={false}
         localCamStream={localCamStream}
         remoteCamStreams={remoteCamStreams}
+        localCamEnabled={camEnabled}
         onSendChat={handleSendChat}
         onCopyInvite={() => void handleCopyInvite()}
         onRegenerateInvite={handleRegenerateInvite}

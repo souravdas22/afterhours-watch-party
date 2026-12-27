@@ -8,11 +8,12 @@ interface CamTileProps {
   stream: MediaStream | null;
   isSelf: boolean;
   speaking: boolean;
+  camOn: boolean;
 }
 
-function CamTile({ participant, stream, isSelf, speaking }: CamTileProps) {
+function CamTile({ participant, stream, isSelf, speaking, camOn }: CamTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const showVideo = Boolean(participant.camEnabled && stream && stream.getVideoTracks().length > 0);
+  const showVideo = Boolean(camOn && stream && stream.getVideoTracks().length > 0);
 
   useEffect(() => {
     const el = videoRef.current;
@@ -60,7 +61,7 @@ function CamTile({ participant, stream, isSelf, speaking }: CamTileProps) {
         <span className="max-w-[82%] truncate rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
           {isSelf ? `${participant.name} (You)` : participant.name}
         </span>
-        {!participant.camEnabled && (
+        {!camOn && (
           <span className="rounded-md bg-black/70 p-0.5 text-zinc-400">
             <VideoOff className="w-2.5 h-2.5" />
           </span>
@@ -76,6 +77,7 @@ interface Props {
   localCamStream: MediaStream | null;
   remoteCamStreams: Record<string, MediaStream | null>;
   localSpeaking: boolean;
+  localCamEnabled: boolean;
 }
 
 export function MemberCams({
@@ -84,6 +86,7 @@ export function MemberCams({
   localCamStream,
   remoteCamStreams,
   localSpeaking,
+  localCamEnabled,
 }: Props) {
   const connected = participants.filter((p) => p.connected);
 
@@ -103,6 +106,7 @@ export function MemberCams({
               stream={isSelf ? localCamStream : remoteCamStreams[p.id] ?? null}
               isSelf={isSelf}
               speaking={isSelf ? localSpeaking : p.speaking}
+              camOn={isSelf ? localCamEnabled : Boolean(p.camEnabled)}
             />
           );
         })}
