@@ -112,6 +112,15 @@ export function VideoStage({
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const subInputRef = useRef<HTMLInputElement>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewSrcRef = useRef<string | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
+  const previewLastSecRef = useRef<number>(-10);
+  const previewTargetSecRef = useRef<number>(0);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
+  const [hoverTime, setHoverTime] = useState(0);
+  const [hasPreviewFrame, setHasPreviewFrame] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showSubMenu, setShowSubMenu] = useState(false);
@@ -181,6 +190,99 @@ export function VideoStage({
   const ownsSource = isSourceOwner ?? isHost;
   const ownerLabel = sourceOwnerName || 'the host';
   const isScreenShare = movie?.sourceType === 'screen';
+  const canShowLocalFramePreview =
+    ownsSource &&
+    !isScreenShare &&
+    Boolean(movie && (!movie.sourceType || movie.sourceType === 'file'));
+
+  // Clean up off-screen hover preview video whenever movie changes or unmounts
+  useEffect(() => {
+    setHoverPct(null);
+    setHasPreviewFrame(false);
+    previewLastSecRef.current = -10;
+    return () => {
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
+      }
+      if (previewVideoRef.current) {
+        previewVideoRef.current.onseeked = null;
+        previewVideoRef.current.removeAttribute('src');
+        previewVideoRef.current.load();
+        previewVideoRef.current = null;
+      }
+      previewSrcRef.current = null;
+    };
+  }, [movie?.fileId, ownsSource]);
+
+  const handleBarHover = (e: MouseEvent<HTMLDivElement>) => {
+    if (effectiveDuration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const targetSec = pct * effectiveDuration;
+    setHoverPct(pct * 100);
+    setHoverTime(targetSec);
+    previewTargetSecRef.current = targetSec;
+
+    if (!canShowLocalFramePreview) return;
+    const src = videoRef.current?.currentSrc || videoRef.current?.getAttribute('src') || '';
+    if (!src.startsWith('blob:')) return;
+
+    // Lazily create a single muted off-screen <video> pointing at the local blob (zero network cost)
+    if (!previewVideoRef.current || previewSrcRef.current !== src) {
+      if (previewVideoRef.current) {
+        previewVideoRef.current.onseeked = null;
+        previewVideoRef.current.onloadedmetadata = null;
+        previewVideoRef.current.removeAttribute('src');
+        previewVideoRef.current.load();
+      }
+      const pv = document.createElement('video');
+      pv.muted = true;
+      pv.playsInline = true;
+      pv.preload = 'metadata';
+      pv.src = src;
+      pv.onloadedmetadata = () => {
+        const pending = previewTargetSecRef.current;
+        previewLastSecRef.current = pending;
+        try {
+          pv.currentTime = Math.max(0, Math.min(pv.duration || pending, pending));
+        } catch {
+          // ignore
+        }
+      };
+      pv.onseeked = () => {
+        const canvas = previewCanvasRef.current;
+        if (!canvas || pv.videoWidth === 0 || pv.videoHeight === 0) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(pv, 0, 0, canvas.width, canvas.height);
+        setHasPreviewFrame(true);
+      };
+      previewVideoRef.current = pv;
+      previewSrcRef.current = src;
+    }
+
+    if (Math.abs(targetSec - previewLastSecRef.current) < 1.0) return;
+    if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current);
+    previewTimerRef.current = window.setTimeout(() => {
+      const pv = previewVideoRef.current;
+      if (!pv || pv.readyState < 1) return;
+      previewLastSecRef.current = targetSec;
+      try {
+        pv.currentTime = Math.max(0, Math.min(pv.duration || targetSec, targetSec));
+      } catch {
+        // ignore transient seek rejection
+      }
+    }, 80);
+  };
+
+  const handleBarLeave = () => {
+    setHoverPct(null);
+    if (previewTimerRef.current !== null) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+  };
   const showSourceLostOverlay = Boolean(movie) && !hostSourceAvailable && !isScreenShare;
   const showBufferingOverlay =
     Boolean(movie) &&
@@ -445,14 +547,49 @@ export function VideoStage({
               aria-valuenow={Math.floor(currentTime)}
               tabIndex={0}
               onClick={handleScrub}
+              onMouseMove={handleBarHover}
+              onMouseLeave={handleBarLeave}
               className="relative h-5 flex items-center cursor-pointer group/bar"
             >
+              {/* YouTube-style hover preview card above cursor */}
+              {hoverPct !== null && effectiveDuration > 0 && (
+                <div
+                  className="pointer-events-none absolute bottom-7 -translate-x-1/2 z-30 flex flex-col items-center gap-1"
+                  style={{ left: `clamp(${canShowLocalFramePreview ? '84px' : '28px'}, ${hoverPct}%, calc(100% - ${canShowLocalFramePreview ? '84px' : '28px'}))` }}
+                >
+                  {canShowLocalFramePreview && (
+                    <div
+                      className={`rounded-lg overflow-hidden border border-white/25 bg-black shadow-[0_8px_28px_rgba(0,0,0,0.85)] ${
+                        hasPreviewFrame ? 'opacity-100' : 'opacity-0 h-0 border-0'
+                      }`}
+                    >
+                      <canvas
+                        ref={previewCanvasRef}
+                        width={160}
+                        height={90}
+                        className="block w-40 h-[90px] object-cover"
+                      />
+                    </div>
+                  )}
+                  <span className="rounded-md bg-black/90 border border-white/15 px-2 py-0.5 text-[11px] font-mono-num text-white shadow-lg">
+                    {formatTime(hoverTime)}
+                  </span>
+                </div>
+              )}
+
               <div className="w-full h-1 group-hover/bar:h-1.5 bg-white/20 rounded-full overflow-hidden transition-all relative">
                 {/* Buffered progress */}
                 <div
                   className="absolute inset-y-0 left-0 bg-white/35 transition-all duration-300"
                   style={{ width: `${bufferedPct}%` }}
                 />
+                {/* Hover preview fill */}
+                {hoverPct !== null && (
+                  <div
+                    className="absolute inset-y-0 left-0 bg-white/25 pointer-events-none"
+                    style={{ width: `${hoverPct}%` }}
+                  />
+                )}
                 {/* Played progress */}
                 <div
                   className="absolute inset-y-0 left-0 bg-gradient-to-r from-orange-500 to-amber-400"

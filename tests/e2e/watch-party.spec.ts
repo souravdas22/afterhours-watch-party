@@ -1614,7 +1614,26 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await host.page.getByRole('button', { name: 'Exit theatre' }).click();
       await expect(host.page.getByRole('complementary')).toHaveCount(1);
 
-      console.log('[E2E sources] verified direct empty-stage buttons, YouTube sync, Cast, theatre mode full-width toggle, and guest streaming a local movie file to host.');
+      // 6. Progress bar hover preview: local owner gets frame <canvas> + timestamp; P2P viewer gets timestamp tooltip
+      for (const [label, p, expectCanvas] of [
+        ['guest-owner', guest.page, true],
+        ['host-viewer', host.page, false],
+      ] as const) {
+        await p.locator('video').hover({ force: true });
+        const bar = p.getByRole('slider', { name: 'Seek timeline' });
+        const box = await bar.boundingBox();
+        expect(box).not.toBeNull();
+        await p.mouse.move(box!.x + box!.width * 0.5, box!.y + box!.height / 2);
+        await expect(bar.locator('span').first()).toBeVisible({ timeout: 4_000 });
+        if (expectCanvas) {
+          await expect(bar.locator('canvas')).toBeVisible({ timeout: 4_000 });
+        } else {
+          await expect(bar.locator('canvas')).toHaveCount(0);
+        }
+        console.log(`[E2E hover preview] ${label}: canvas=${expectCanvas}`);
+      }
+
+      console.log('[E2E sources] verified direct empty-stage buttons, YouTube sync, Cast, theatre mode full-width toggle, hover preview, and guest streaming a local movie file to host.');
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
     }

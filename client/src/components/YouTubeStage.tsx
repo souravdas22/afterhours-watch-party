@@ -49,6 +49,8 @@ export function YouTubeStage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localTime, setLocalTime] = useState(0);
   const [localDuration, setLocalDuration] = useState(0);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
+  const [hoverTime, setHoverTime] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -283,9 +285,31 @@ export function YouTubeStage({
             const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
             onUserSeek(pct * localDuration);
           }}
+          onMouseMove={(e) => {
+            if (localDuration <= 0) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            setHoverPct(pct * 100);
+            setHoverTime(pct * localDuration);
+          }}
+          onMouseLeave={() => setHoverPct(null)}
           className="relative flex-1 h-4 flex items-center cursor-pointer"
         >
-          <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden">
+          {hoverPct !== null && localDuration > 0 && (
+            <span
+              className="pointer-events-none absolute bottom-6 -translate-x-1/2 rounded-md bg-black/90 border border-white/15 px-2 py-0.5 text-[10px] font-mono-num text-white shadow-lg z-20"
+              style={{ left: `clamp(26px, ${hoverPct}%, calc(100% - 26px))` }}
+            >
+              {formatTime(hoverTime)}
+            </span>
+          )}
+          <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden relative">
+            {hoverPct !== null && (
+              <div
+                className="absolute inset-y-0 left-0 bg-white/25 pointer-events-none"
+                style={{ width: `${hoverPct}%` }}
+              />
+            )}
             <div
               className="h-full bg-gradient-to-r from-orange-500 to-amber-400"
               style={{ width: `${progressPct}%` }}
