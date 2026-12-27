@@ -1601,7 +1601,20 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
           });
         await expect(p.getByRole('button', { name: 'Cast to TV' })).toBeVisible();
       }
-      console.log('[E2E sources] verified direct empty-stage buttons, YouTube sync, Cast, and guest streaming a local movie file to host.');
+
+      // 5. Theatre mode closes sidebar and stretches player full viewport width (without fullscreen)
+      await host.page.locator('video').hover({ force: true });
+      await host.page.getByRole('button', { name: 'Theatre' }).click();
+      await expect(host.page.getByRole('complementary')).toHaveCount(0);
+      const theatreBox = await host.page.locator('video').boundingBox();
+      expect(theatreBox).not.toBeNull();
+      expect(theatreBox!.width).toBeGreaterThanOrEqual(1270);
+      expect(await host.page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+      await host.page.locator('video').hover({ force: true });
+      await host.page.getByRole('button', { name: 'Exit theatre' }).click();
+      await expect(host.page.getByRole('complementary')).toHaveCount(1);
+
+      console.log('[E2E sources] verified direct empty-stage buttons, YouTube sync, Cast, theatre mode full-width toggle, and guest streaming a local movie file to host.');
     } finally {
       await Promise.all(contexts.map((c) => c.close()));
     }

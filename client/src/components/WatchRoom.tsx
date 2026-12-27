@@ -161,6 +161,7 @@ export function WatchRoom({
   const duckedVolumeRef = useRef<number | null>(null);
   const lastResumeAttemptAtRef = useRef(0);
   const subtitleBindingRef = useRef<{ fileId: string; track: SubtitleTrackMeta } | null>(null);
+  const sidebarBeforeTheatreRef = useRef(true);
   const needsPlaybackSyncRef = useRef(!isHost && Boolean(initialSnapshot.movie));
   const pendingReconnectSyncRef = useRef(false);
   const lastAppliedRevisionRef = useRef<number>(initialSnapshot.playback.revision);
@@ -1900,11 +1901,19 @@ export function WatchRoom({
       {/* Main Content Area */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Stage column */}
-        <main className="flex-1 flex flex-col min-w-0 overflow-y-auto p-2.5 sm:p-5 lg:p-6 cinema-backdrop">
+        <main
+          className={`flex-1 flex flex-col min-w-0 overflow-y-auto cinema-backdrop ${
+            theatreMode ? 'p-0' : 'p-2.5 sm:p-5 lg:p-6'
+          }`}
+        >
           <div
             className={`w-full mx-auto flex-1 flex flex-col ${
-              isDesktop ? 'justify-center gap-4' : 'justify-start gap-3 pb-2'
-            } ${theatreMode ? 'max-w-none' : 'max-w-6xl'}`}
+              theatreMode
+                ? 'max-w-none justify-between gap-0'
+                : isDesktop
+                  ? 'max-w-6xl justify-center gap-4'
+                  : 'max-w-6xl justify-start gap-3 pb-2'
+            }`}
           >
             {snapshot.movie?.sourceType === 'youtube' && snapshot.movie.youtubeId ? (
               <YouTubeStage
@@ -2000,7 +2009,16 @@ export function WatchRoom({
                 onLoadSubtitleFile={(f) => void handleSelectSubtitle(f)}
                 onForceResume={handleForceResume}
                 theatreMode={theatreMode}
-                onToggleTheatre={() => setTheatreMode((t) => !t)}
+                onToggleTheatre={() => {
+                  const next = !theatreMode;
+                  setTheatreMode(next);
+                  if (next) {
+                    sidebarBeforeTheatreRef.current = sidebarOpen;
+                    setSidebarOpen(false);
+                  } else {
+                    setSidebarOpen(sidebarBeforeTheatreRef.current);
+                  }
+                }}
                 onUserInteraction={() => {
                   voiceRef.current.resumePlayback();
                   if (
@@ -2015,7 +2033,11 @@ export function WatchRoom({
             )}
 
             {/* Bottom Voice & Room Dock */}
-            <div className="glass-panel rounded-2xl px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={`glass-panel px-3.5 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 ${
+                theatreMode ? 'rounded-none border-x-0 border-b-0' : 'rounded-2xl'
+              }`}
+            >
               {/* Voice controls */}
               <div className="flex items-center gap-2">
                 <button

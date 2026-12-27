@@ -200,7 +200,7 @@ export function VideoStage({
           : !movie
             ? 'min-h-[280px] sm:aspect-video sm:min-h-0 sm:max-h-[75vh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
             : theatreMode
-              ? 'aspect-video max-h-[82dvh] rounded-none sm:rounded-2xl'
+              ? 'flex-1 min-h-0 w-full max-h-[calc(100dvh-7rem)] rounded-none'
               : 'aspect-video max-h-[75dvh] rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.65)] ring-1 ring-white/10'
       }`}
     >
@@ -644,14 +644,14 @@ export function VideoStage({
               <button
                 type="button"
                 onClick={onToggleTheatre}
-                className={`hidden lg:inline-flex px-2 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                className={`hidden lg:inline-flex px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
                   theatreMode
-                    ? 'bg-white/15 text-white'
+                    ? 'bg-orange-500/20 text-orange-200 ring-1 ring-orange-500/40'
                     : 'text-zinc-400 hover:text-white hover:bg-white/10'
                 }`}
-                title="Toggle theatre mode"
+                title={theatreMode ? 'Exit theatre mode' : 'Theatre mode'}
               >
-                Theatre
+                {theatreMode ? 'Exit theatre' : 'Theatre'}
               </button>
 
               <button
