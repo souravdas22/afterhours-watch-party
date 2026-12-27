@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { findActiveCue } from '../lib/subtitles';
 import { formatTime } from '../lib/formatters';
-import type { MovieMetadata, PlaybackState, SubtitleTrackMeta } from '../types';
+import type { AdaptiveQualityTier, MovieMetadata, PlaybackState, SubtitleTrackMeta } from '../types';
 
 interface Props {
   videoRef: MutableRefObject<HTMLVideoElement | null>;
@@ -57,6 +57,8 @@ interface Props {
   onStartScreenShare?: () => void;
   onStopScreenShare?: () => void;
   screenShareHasAudio?: boolean;
+  adaptiveQuality?: AdaptiveQualityTier | null;
+  adaptiveLiveMode?: boolean;
   onCast?: () => void;
   onToggleSubtitles: () => void;
   onSubtitleDelayChange: (delta: number) => void;
@@ -97,6 +99,8 @@ export function VideoStage({
   onStartScreenShare,
   onStopScreenShare,
   screenShareHasAudio,
+  adaptiveQuality = null,
+  adaptiveLiveMode = false,
   onCast,
   onToggleSubtitles,
   onSubtitleDelayChange,
@@ -394,6 +398,11 @@ export function VideoStage({
               {screenShareHasAudio ? 'Sound on' : 'Video only'}
             </span>
           )}
+          {!ownsSource && adaptiveQuality && adaptiveQuality !== 'high' && (
+            <span className="rounded-full bg-black/75 border border-white/15 px-2.5 py-1 text-[11px] font-medium text-amber-200">
+              Auto · {adaptiveQuality === 'low' ? 'Low' : 'SD'}
+            </span>
+          )}
           {ownsSource && onStopScreenShare && (
             <button
               type="button"
@@ -406,6 +415,15 @@ export function VideoStage({
               Stop sharing
             </button>
           )}
+        </div>
+      )}
+
+      {/* Auto-adaptive live quality badge for slow movie-file viewers */}
+      {!isScreenShare && adaptiveLiveMode && (
+        <div className="absolute top-3 left-3 z-20">
+          <span className="rounded-full bg-black/75 border border-amber-400/30 px-2.5 py-1 text-[11px] font-medium text-amber-200">
+            Auto · {adaptiveQuality === 'low' ? 'Low' : 'SD'}
+          </span>
         </div>
       )}
 

@@ -124,6 +124,29 @@ export function parseAndValidateControlMessage(rawText: string): MediaControlMes
       return { type: 'screen_meta', streamId: parsed.streamId };
     }
 
+    case 'quality_state': {
+      if (parsed.tier !== 'high' && parsed.tier !== 'medium' && parsed.tier !== 'low') return null;
+      if (parsed.mode !== 'screen' && parsed.mode !== 'file' && parsed.mode !== 'adaptive_live') {
+        return null;
+      }
+      if (parsed.fileId !== undefined && !isSafeId(parsed.fileId, 4, 128)) return null;
+      return {
+        type: 'quality_state',
+        tier: parsed.tier,
+        mode: parsed.mode,
+        ...(parsed.fileId !== undefined ? { fileId: parsed.fileId } : {}),
+      };
+    }
+
+    case 'movie_stall_hint': {
+      if (!isSafeId(parsed.fileId, 4, 128) || typeof parsed.buffering !== 'boolean') return null;
+      return {
+        type: 'movie_stall_hint',
+        fileId: parsed.fileId,
+        buffering: parsed.buffering,
+      };
+    }
+
     case 'subtitle_share': {
       if (!isSafeId(parsed.fileId, 4, 128)) return null;
       if (!isPlainObject(parsed.track)) return null;

@@ -1,5 +1,11 @@
+import {
+  AdaptiveQualityController,
+  QUALITY_PROFILES,
+  computeDeltaLossPct,
+} from './adaptiveQuality';
 import { parseAndValidateControlMessage } from './peerValidation';
 import type {
+  AdaptiveQualityTier,
   IceServerConfig,
   MediaControlMessage,
   ParticipantPublic,
@@ -26,6 +32,11 @@ interface PeerEntry {
   lastBytesSent: number;
   lastBytesReceived: number;
   lastStatsAt: number;
+  lastPacketsReceived: number;
+  lastPacketsLost: number;
+  adaptiveCtrl: AdaptiveQualityController;
+  adaptiveLiveActive: boolean;
+  adaptiveHighStableTicks: number;
   iceRestartTimer: number | null;
 }
 
@@ -232,6 +243,11 @@ export class PeerManager {
       lastBytesSent: 0,
       lastBytesReceived: 0,
       lastStatsAt: Date.now(),
+      lastPacketsReceived: 0,
+      lastPacketsLost: 0,
+      adaptiveCtrl: new AdaptiveQualityController('high'),
+      adaptiveLiveActive: false,
+      adaptiveHighStableTicks: 0,
       iceRestartTimer: null,
     };
 
@@ -482,6 +498,162 @@ export class PeerManager {
     } catch {
       // swallow transient signaling races cleanly
     }
+  }
+
+  async applyPeerVideoQuality(peerId: string, tier: AdaptiveQualityTier): Promise<boolean> {
+    const entry = this.peers.get(peerId);
+    const sender = entry?.screenVideoTransceiver?.sender;
+    if (!entry || !sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+      return false;
+    }
+    const profile = QUALITY_PROFILES[tier];
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0] = {
+        ...params.encodings[0],
+        maxBitrate: profile.maxBitrate,
+        scaleResolutionDownBy: profile.scaleResolutionDownBy,
+        maxFramerate: profile.maxFramerate,
+      };
+      await sender.setParameters(params);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  setPeerAdaptiveVideoStream(peerId: string, stream: MediaStream | null, tier: AdaptiveQualityTier = 'medium'): void {
+    const entry = this.peers.get(peerId);
+    if (!entry) return;
+    entry.adaptiveLiveActive = Boolean(stream);
+    entry.adaptiveHighStableTicks = 0;
+    const videoTrack = stream?.getVideoTracks()[0] ?? null;
+    const audioTrack = stream?.getAudioTracks()[0] ?? null;
+    if (entry.screenVideoTransceiver?.sender) {
+      void entry.screenVideoTransceiver.sender.replaceTrack(videoTrack).catch(() => {});
+    }
+    if (entry.screenAudioTransceiver?.sender) {
+      void entry.screenAudioTransceiver.sender.replaceTrack(audioTrack).catch(() => {});
+    }
+    if (stream) {
+      entry.adaptiveCtrl.forceTier(tier);
+      void this.applyPeerVideoQuality(peerId, tier);
+    } else {
+      entry.adaptiveCtrl.reset('high');
+      void this.applyPeerVideoQuality(peerId, 'high');
+    }
+  }
+
+  hasPeerAdaptiveStream(peerId: string): boolean {
+    return Boolean(this.peers.get(peerId)?.adaptiveLiveActive);
+  }
+
+  getPeerAdaptiveTier(peerId: string): AdaptiveQualityTier {
+    return this.peers.get(peerId)?.adaptiveCtrl.getTier() ?? 'high';
+  }
+
+  clearAllAdaptiveStreams(): string[] {
+    const cleared: string[] = [];
+    for (const entry of this.peers.values()) {
+      if (entry.adaptiveLiveActive) {
+        this.setPeerAdaptiveVideoStream(entry.peerId, null);
+        cleared.push(entry.peerId);
+      } else {
+        entry.adaptiveCtrl.reset('high');
+        void this.applyPeerVideoQuality(entry.peerId, 'high');
+      }
+    }
+    return cleared;
+  }
+
+  async evaluateAdaptiveQuality(options: {
+    mode: 'screen' | 'file';
+    bufferingByPeer?: Record<string, boolean>;
+  }): Promise<Array<{ peerId: string; tier: AdaptiveQualityTier; restoreToFile?: boolean }>> {
+    const changes: Array<{ peerId: string; tier: AdaptiveQualityTier; restoreToFile?: boolean }> = [];
+    for (const entry of this.peers.values()) {
+      if (entry.pc.connectionState !== 'connected') continue;
+      if (options.mode === 'file' && !entry.adaptiveLiveActive) continue;
+
+      let rttMs: number | null = null;
+      let packetLossPct: number | null = null;
+      let bandwidthLimited = false;
+
+      try {
+        const stats = await entry.pc.getStats();
+        let activePair: Record<string, unknown> | null = null;
+        let currRecv = 0;
+        let currLost = 0;
+
+        stats.forEach((report) => {
+          const r = report as unknown as Record<string, unknown>;
+          if (report.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || !activePair)) {
+            activePair = r;
+          } else if (report.type === 'inbound-rtp' && r.kind === 'audio') {
+            currRecv += Number(r.packetsReceived || 0);
+            currLost += Number(r.packetsLost || 0);
+          } else if (report.type === 'remote-inbound-rtp' && r.kind === 'video') {
+            if (typeof r.roundTripTime === 'number') {
+              rttMs = Math.round(r.roundTripTime * 1000);
+            }
+          } else if (report.type === 'outbound-rtp' && r.kind === 'video') {
+            if (r.qualityLimitationReason === 'bandwidth') {
+              bandwidthLimited = true;
+            }
+          }
+        });
+
+        if (rttMs === null && activePair) {
+          const pair = activePair as Record<string, unknown>;
+          if (typeof pair.currentRoundTripTime === 'number') {
+            rttMs = Math.round(pair.currentRoundTripTime * 1000);
+          }
+        }
+
+        packetLossPct = computeDeltaLossPct(
+          entry.lastPacketsReceived,
+          entry.lastPacketsLost,
+          currRecv,
+          currLost,
+        );
+        entry.lastPacketsReceived = currRecv;
+        entry.lastPacketsLost = currLost;
+      } catch {
+        continue;
+      }
+
+      const buffering = Boolean(options.bufferingByPeer?.[entry.peerId]);
+      const result = entry.adaptiveCtrl.recordSample({
+        rttMs,
+        packetLossPct,
+        bandwidthLimited,
+        buffering,
+      });
+
+      if (result.changed) {
+        await this.applyPeerVideoQuality(entry.peerId, result.tier);
+        entry.adaptiveHighStableTicks = 0;
+        changes.push({ peerId: entry.peerId, tier: result.tier });
+        continue;
+      }
+
+      // If a slow movie-file viewer climbed back to 'high' and stayed stable, return them to raw P2P bytes
+      if (options.mode === 'file' && entry.adaptiveLiveActive && result.tier === 'high') {
+        if (!buffering && (rttMs === null || rttMs < 170) && (packetLossPct === null || packetLossPct < 1.5)) {
+          entry.adaptiveHighStableTicks += 1;
+          if (entry.adaptiveHighStableTicks >= 5) {
+            this.setPeerAdaptiveVideoStream(entry.peerId, null);
+            changes.push({ peerId: entry.peerId, tier: 'high', restoreToFile: true });
+          }
+        } else {
+          entry.adaptiveHighStableTicks = 0;
+        }
+      }
+    }
+    return changes;
   }
 
   async collectDiagnostics(): Promise<PeerDiagnostics[]> {

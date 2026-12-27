@@ -12,6 +12,8 @@ export interface IceServerConfig {
 
 export type MovieSourceType = 'file' | 'youtube' | 'screen';
 
+export type AdaptiveQualityTier = 'high' | 'medium' | 'low';
+
 export interface MovieMetadata {
   fileId: string;
   name: string;
@@ -227,6 +229,17 @@ export type MediaControlMessage =
   | {
       type: 'screen_meta';
       streamId: string | null;
+    }
+  | {
+      type: 'quality_state';
+      tier: AdaptiveQualityTier;
+      mode: 'screen' | 'file' | 'adaptive_live';
+      fileId?: string;
+    }
+  | {
+      type: 'movie_stall_hint';
+      fileId: string;
+      buffering: boolean;
     }
   | {
       type: 'ping';

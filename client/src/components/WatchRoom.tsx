@@ -24,6 +24,7 @@ import { parseSubtitles } from '../lib/subtitles';
 import { DEFAULT_VOICE_SETTINGS, VoiceEngine } from '../lib/voiceEngine';
 import {
   getEffectivePosition,
+  type AdaptiveQualityTier,
   type ChatMessage,
   type MediaControlMessage,
   type MovieMetadata,
@@ -94,6 +95,8 @@ export function WatchRoom({
   const [hostHasLocalFile, setHostHasLocalFile] = useState(false);
   const [screenSharingActive, setScreenSharingActive] = useState(false);
   const [screenShareHasAudio, setScreenShareHasAudio] = useState(false);
+  const [adaptiveQuality, setAdaptiveQuality] = useState<AdaptiveQualityTier>('high');
+  const [adaptiveLiveMode, setAdaptiveLiveMode] = useState(false);
 
   // Personal audio state (never synced across participants)
   const [movieVolume, setMovieVolume] = useState(0.9);
@@ -147,6 +150,9 @@ export function WatchRoom({
   const hostLocalFileRef = useRef<File | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
+  const movieCaptureStreamRef = useRef<MediaStream | null>(null);
+  const adaptiveLiveModeRef = useRef(false);
+  const viewerStallTimestampsRef = useRef<Map<string, number[]>>(new Map());
   const activeFileIdRef = useRef<string | null>(null);
   const lastDriftMsRef = useRef(0);
   const scheduledPlayTimerRef = useRef<number | null>(null);
@@ -206,8 +212,8 @@ export function WatchRoom({
       const video = videoRef.current;
       if (!video || !snapshotRef.current.movie) return;
 
-      // Never pause or seek a live WebRTC screen share using room playback state
-      if (snapshotRef.current.movie.sourceType === 'screen') {
+      // Never pause or seek a live WebRTC screen share or adaptive live movie fallback
+      if (snapshotRef.current.movie.sourceType === 'screen' || adaptiveLiveModeRef.current) {
         needsPlaybackSyncRef.current = false;
         lastAppliedRevisionRef.current = pb.revision;
         if (video.srcObject && video.paused) {
@@ -456,6 +462,97 @@ export function WatchRoom({
           peerManager.setRemoteScreenStreamId(peerId, msg.streamId);
           return;
         }
+        if (msg.type === 'quality_state') {
+          if (iOwnCurrentMovie() || !isSourceOwnerId(peerId)) return;
+          const activeMovie = snapshotRef.current.movie;
+          if (msg.fileId && activeMovie && msg.fileId !== activeMovie.fileId) return;
+          setAdaptiveQuality(msg.tier);
+
+          if (
+            msg.mode === 'adaptive_live' &&
+            activeMovie &&
+            (!activeMovie.sourceType || activeMovie.sourceType === 'file')
+          ) {
+            const liveStream = peerManager.getRemoteScreenStream(peerId);
+            if (liveStream && videoRef.current) {
+              adaptiveLiveModeRef.current = true;
+              setAdaptiveLiveMode(true);
+              setMediaError(null);
+              setMediaErrorKind(null);
+              videoRef.current.removeAttribute('src');
+              if (videoRef.current.srcObject !== liveStream) {
+                videoRef.current.srcObject = liveStream;
+              }
+              void videoRef.current.play().catch(() => {});
+            }
+          } else if (
+            msg.mode === 'file' &&
+            adaptiveLiveModeRef.current &&
+            activeMovie &&
+            (!activeMovie.sourceType || activeMovie.sourceType === 'file')
+          ) {
+            adaptiveLiveModeRef.current = false;
+            setAdaptiveLiveMode(false);
+            setAdaptiveQuality('high');
+            if (videoRef.current) {
+              videoRef.current.srcObject = null;
+              needsPlaybackSyncRef.current = true;
+              videoRef.current.src = streamBridgeRef.current.buildStreamUrl(activeMovie);
+              videoRef.current.load();
+            }
+          }
+          return;
+        }
+        if (msg.type === 'movie_stall_hint') {
+          const activeMovie = snapshotRef.current.movie;
+          if (
+            !iOwnCurrentMovie() ||
+            !isValidPeer(peerId) ||
+            !activeMovie ||
+            (activeMovie.sourceType && activeMovie.sourceType !== 'file') ||
+            msg.fileId !== activeMovie.fileId ||
+            !msg.buffering
+          ) {
+            return;
+          }
+          const now = Date.now();
+          const prev = (viewerStallTimestampsRef.current.get(peerId) ?? []).filter(
+            (t) => now - t < 45_000,
+          );
+          prev.push(now);
+          viewerStallTimestampsRef.current.set(peerId, prev);
+
+          // Only switch THIS slow viewer onto adaptive live capture after repeated stalls
+          const v = videoRef.current as
+            | (HTMLVideoElement & { captureStream?: () => MediaStream })
+            | null;
+          if (
+            prev.length >= 2 &&
+            !peerManager.hasPeerAdaptiveStream(peerId) &&
+            v &&
+            v.readyState >= 2 &&
+            typeof v.captureStream === 'function'
+          ) {
+            try {
+              if (!movieCaptureStreamRef.current) {
+                movieCaptureStreamRef.current = v.captureStream();
+              }
+              const cap = movieCaptureStreamRef.current;
+              if (cap.getVideoTracks().length > 0) {
+                peerManager.setPeerAdaptiveVideoStream(peerId, cap, 'medium');
+                peerManager.sendControlMessage(peerId, {
+                  type: 'quality_state',
+                  tier: 'medium',
+                  mode: 'adaptive_live',
+                  fileId: activeMovie.fileId,
+                });
+              }
+            } catch {
+              // captureStream unavailable/blocked — keep normal P2P transfer
+            }
+          }
+          return;
+        }
         if (
           msg.type === 'range_request' ||
           msg.type === 'range_cancel' ||
@@ -551,9 +648,15 @@ export function WatchRoom({
       }
       peerManager.configure(selfId, next.iceServers);
 
-      // Clear subtitles, delay, and stale local sources whenever the active movie changes
+      // Clear subtitles, delay, adaptive fallback state, and stale local sources whenever the active movie changes
       if (prevMovieId !== nextMovieId) {
         const nextOwnerId = getSourceOwnerId(next);
+        peerManager.clearAllAdaptiveStreams();
+        movieCaptureStreamRef.current = null;
+        viewerStallTimestampsRef.current.clear();
+        adaptiveLiveModeRef.current = false;
+        setAdaptiveLiveMode(false);
+        setAdaptiveQuality('high');
         setSubtitleBinding(null);
         setSubtitleDelaySec(0);
         setMediaError(null);
@@ -857,6 +960,21 @@ export function WatchRoom({
         if (buf.ahead < 1.5 && snapshotRef.current.playback.status === 'playing') {
           localBufferingRef.current = true;
           socket.emit('participant:status', { buffering: true, bufferSeconds: buf.ahead });
+          const activeMovie = snapshotRef.current.movie;
+          const ownerId = getSourceOwnerId(snapshotRef.current);
+          if (
+            activeMovie &&
+            (!activeMovie.sourceType || activeMovie.sourceType === 'file') &&
+            ownerId &&
+            ownerId !== selfId &&
+            !adaptiveLiveModeRef.current
+          ) {
+            peerManagerRef.current?.sendControlMessage(ownerId, {
+              type: 'movie_stall_hint',
+              fileId: activeMovie.fileId,
+              buffering: true,
+            });
+          }
         }
       }, 900);
     };
@@ -925,7 +1043,8 @@ export function WatchRoom({
       if (
         video &&
         snapshotRef.current.movie &&
-        (!snapshotRef.current.movie.sourceType || snapshotRef.current.movie.sourceType === 'file')
+        (!snapshotRef.current.movie.sourceType || snapshotRef.current.movie.sourceType === 'file') &&
+        !adaptiveLiveModeRef.current
       ) {
         const buf = getBufferAhead(video);
         bufferSeconds = buf.ahead;
@@ -983,7 +1102,36 @@ export function WatchRoom({
       const peers = peerManagerRef.current
         ? await peerManagerRef.current.collectDiagnostics()
         : [];
-      const iOwnNow = Boolean(snapshotRef.current.movie && getSourceOwnerId(snapshotRef.current) === selfId);
+      const activeMovieNow = snapshotRef.current.movie;
+      const iOwnNow = Boolean(activeMovieNow && getSourceOwnerId(snapshotRef.current) === selfId);
+
+      // Automatic per-viewer adaptive quality for BOTH screen share and slow movie-file viewers
+      if (iOwnNow && activeMovieNow && peerManagerRef.current) {
+        const mode =
+          activeMovieNow.sourceType === 'screen'
+            ? 'screen'
+            : !activeMovieNow.sourceType || activeMovieNow.sourceType === 'file'
+              ? 'file'
+              : null;
+        if (mode) {
+          const bufferingByPeer: Record<string, boolean> = {};
+          for (const p of snapshotRef.current.participants) {
+            if (p.buffering) bufferingByPeer[p.id] = true;
+          }
+          const changes = await peerManagerRef.current.evaluateAdaptiveQuality({
+            mode,
+            bufferingByPeer,
+          });
+          for (const ch of changes) {
+            peerManagerRef.current.sendControlMessage(ch.peerId, {
+              type: 'quality_state',
+              tier: ch.tier,
+              mode: mode === 'screen' ? 'screen' : ch.restoreToFile ? 'file' : 'adaptive_live',
+              ...(mode === 'file' ? { fileId: activeMovieNow.fileId } : {}),
+            });
+          }
+        }
+      }
 
       setDiagnostics({
         clockOffsetMs: clockRef.current.offsetMs,
@@ -1844,6 +1992,8 @@ export function WatchRoom({
                 onStartScreenShare={() => openMoviePicker('screen')}
                 onStopScreenShare={isSourceOwner ? handleStopScreenShare : undefined}
                 screenShareHasAudio={screenShareHasAudio}
+                adaptiveQuality={adaptiveQuality}
+                adaptiveLiveMode={adaptiveLiveMode}
                 onCast={() => void handleCast()}
                 onToggleSubtitles={() => setSubtitlesEnabled((s) => !s)}
                 onSubtitleDelayChange={(d) => setSubtitleDelaySec((cur) => Number((cur + d).toFixed(1)))}

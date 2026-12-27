@@ -111,6 +111,29 @@ describe('parseAndValidateControlMessage', () => {
     ).toBeNull();
   });
 
+  it('validates quality_state and movie_stall_hint messages', () => {
+    expect(
+      parseAndValidateControlMessage(
+        JSON.stringify({ type: 'quality_state', tier: 'low', mode: 'screen' }),
+      ),
+    ).toEqual({ type: 'quality_state', tier: 'low', mode: 'screen' });
+    expect(
+      parseAndValidateControlMessage(
+        JSON.stringify({ type: 'quality_state', tier: 'ultra', mode: 'screen' }),
+      ),
+    ).toBeNull();
+    expect(
+      parseAndValidateControlMessage(
+        JSON.stringify({ type: 'movie_stall_hint', fileId: 'movie-123', buffering: true }),
+      ),
+    ).toEqual({ type: 'movie_stall_hint', fileId: 'movie-123', buffering: true });
+    expect(
+      parseAndValidateControlMessage(
+        JSON.stringify({ type: 'movie_stall_hint', fileId: 'bad', buffering: 'yes' }),
+      ),
+    ).toBeNull();
+  });
+
   it('rejects invalid JSON, unknown types, and malformed range_start', () => {
     expect(parseAndValidateControlMessage('not-json')).toBeNull();
     expect(parseAndValidateControlMessage(JSON.stringify({ type: 'evil_cmd' }))).toBeNull();
