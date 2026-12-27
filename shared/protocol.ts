@@ -57,6 +57,7 @@ export interface ParticipantPublic {
   buffering: boolean;
   bufferSeconds: number;
   micEnabled: boolean;
+  camEnabled?: boolean;
   speaking: boolean;
   connectionQuality: ConnectionQuality;
   joinedAt: number;
@@ -175,6 +176,7 @@ export interface ClientStatusPayload {
   buffering?: boolean;
   bufferSeconds?: number;
   micEnabled?: boolean;
+  camEnabled?: boolean;
   speaking?: boolean;
   connectionQuality?: ConnectionQuality;
 }

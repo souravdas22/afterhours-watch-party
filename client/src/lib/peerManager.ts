@@ -21,8 +21,10 @@ interface PeerEntry {
   audioTransceiver: RTCRtpTransceiver | null;
   screenVideoTransceiver: RTCRtpTransceiver | null;
   screenAudioTransceiver: RTCRtpTransceiver | null;
+  camVideoTransceiver: RTCRtpTransceiver | null;
   remoteVoiceStream: MediaStream | null;
   remoteScreenStream: MediaStream | null;
+  remoteCamStream: MediaStream | null;
   remoteScreenStreamId: string | null;
   pendingCandidates: RTCIceCandidateInit[];
   makingOffer: boolean;
@@ -48,6 +50,7 @@ export interface PeerManagerCallbacks {
   onBinaryMessage?: (peerId: string, buf: ArrayBuffer) => void;
   onRemoteAudioTrack?: (peerId: string, stream: MediaStream) => void;
   onRemoteScreenStream?: (peerId: string, stream: MediaStream | null) => void;
+  onRemoteCamStream?: (peerId: string, stream: MediaStream | null) => void;
   onPeerStateChange?: (peerId: string, state: RTCPeerConnectionState) => void;
 }
 
@@ -62,6 +65,7 @@ export class PeerManager {
   private iceServers: IceServerConfig[] = [];
   private localAudioTrack: MediaStreamTrack | null = null;
   private localScreenStream: MediaStream | null = null;
+  private localCamTrack: MediaStreamTrack | null = null;
 
   constructor(private readonly callbacks: PeerManagerCallbacks) {}
 
@@ -85,6 +89,39 @@ export class PeerManager {
           // ignore
         }
       }
+    }
+  }
+
+  setLocalCamTrack(track: MediaStreamTrack | null): void {
+    this.localCamTrack = track;
+    for (const entry of this.peers.values()) {
+      const sender = entry.camVideoTransceiver?.sender;
+      if (sender) {
+        void sender.replaceTrack(track).catch(() => {});
+        if (track) {
+          this.capCamSenderBitrate(sender);
+        }
+      }
+    }
+  }
+
+  private capCamSenderBitrate(sender: RTCRtpSender): void {
+    if (typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+      return;
+    }
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.encodings[0] = {
+        ...params.encodings[0],
+        maxBitrate: 220_000,
+        maxFramerate: 15,
+      };
+      void sender.setParameters(params).catch(() => {});
+    } catch {
+      // ignore unsupported constraint
     }
   }
 
@@ -125,10 +162,13 @@ export class PeerManager {
     const txs = entry.pc.getTransceivers();
     const audioTxs = txs.filter((t) => t.receiver.track.kind === 'audio');
     const videoTxs = txs.filter((t) => t.receiver.track.kind === 'video');
-    // Fixed SDP order: audio[0]=voice chat, video[0]=screen share video, audio[1]=screen share audio
+    // Fixed SDP order:
+    //   audio[0] = voice chat, video[0] = screen share video,
+    //   audio[1] = screen share audio, video[1] = member webcam (240p/15fps)
     if (!entry.audioTransceiver && audioTxs[0]) entry.audioTransceiver = audioTxs[0];
     if (!entry.screenVideoTransceiver && videoTxs[0]) entry.screenVideoTransceiver = videoTxs[0];
     if (!entry.screenAudioTransceiver && audioTxs[1]) entry.screenAudioTransceiver = audioTxs[1];
+    if (!entry.camVideoTransceiver && videoTxs[1]) entry.camVideoTransceiver = videoTxs[1];
   }
 
   private ensureRemoteScreenStream(entry: PeerEntry): MediaStream | null {
@@ -232,8 +272,10 @@ export class PeerManager {
       audioTransceiver: null,
       screenVideoTransceiver: null,
       screenAudioTransceiver: null,
+      camVideoTransceiver: null,
       remoteVoiceStream: null,
       remoteScreenStream: null,
+      remoteCamStream: null,
       remoteScreenStreamId: null,
       pendingCandidates: [],
       makingOffer: false,
@@ -253,9 +295,10 @@ export class PeerManager {
 
     this.peers.set(peerId, entry);
 
-    // Impolite peer exclusively pre-allocates 3 permanent sendrecv transceivers + DataChannel:
-    //   audio[0] = voice chat, video[0] = screen share video, audio[1] = screen share audio
-    // Starting/stopping mic OR screen share uses replaceTrack() with ZERO mid-call SDP renegotiation.
+    // Impolite peer exclusively pre-allocates 4 permanent sendrecv transceivers + DataChannel:
+    //   audio[0] = voice chat, video[0] = screen share video,
+    //   audio[1] = screen share audio, video[1] = member webcam (240p/15fps)
+    // Starting/stopping mic, screen share, or camera uses replaceTrack() with ZERO mid-call SDP renegotiation.
     if (!polite) {
       try {
         entry.audioTransceiver = pc.addTransceiver(this.localAudioTrack ?? 'audio', {
@@ -269,6 +312,12 @@ export class PeerManager {
           this.localScreenStream?.getAudioTracks()[0] ?? 'audio',
           { direction: 'sendrecv' },
         );
+        entry.camVideoTransceiver = pc.addTransceiver(this.localCamTrack ?? 'video', {
+          direction: 'sendrecv',
+        });
+        if (this.localCamTrack) {
+          this.capCamSenderBitrate(entry.camVideoTransceiver.sender);
+        }
       } catch {
         // fallback if browser rejects string kind
       }
@@ -285,6 +334,14 @@ export class PeerManager {
     pc.ontrack = (ev) => {
       if (this.peers.get(peerId) !== entry) return;
       this.bindTransceiverRoles(entry);
+
+      if (ev.transceiver === entry.camVideoTransceiver) {
+        if (!entry.remoteCamStream) {
+          entry.remoteCamStream = new MediaStream([ev.track]);
+        }
+        this.callbacks.onRemoteCamStream?.(peerId, entry.remoteCamStream);
+        return;
+      }
 
       if (
         ev.transceiver === entry.screenVideoTransceiver ||
@@ -438,13 +495,14 @@ export class PeerManager {
         }
         entry.pendingCandidates = [];
 
-        // Bind all 3 fixed transceivers (voice audio, screen video, screen audio) as sendrecv
+        // Bind all 4 fixed transceivers (voice, screen video, screen audio, member cam) as sendrecv
         // and attach any active local tracks BEFORE generating the answer.
         this.bindTransceiverRoles(entry);
         const rolePairs: Array<[RTCRtpTransceiver | null, MediaStreamTrack | null]> = [
           [entry.audioTransceiver, this.localAudioTrack],
           [entry.screenVideoTransceiver, this.localScreenStream?.getVideoTracks()[0] ?? null],
           [entry.screenAudioTransceiver, this.localScreenStream?.getAudioTracks()[0] ?? null],
+          [entry.camVideoTransceiver, this.localCamTrack],
         ];
         for (const [tx, localTrack] of rolePairs) {
           if (!tx) continue;
@@ -457,6 +515,9 @@ export class PeerManager {
           }
           if (localTrack && tx.sender.track !== localTrack) {
             await tx.sender.replaceTrack(localTrack).catch(() => {});
+            if (tx === entry.camVideoTransceiver) {
+              this.capCamSenderBitrate(tx.sender);
+            }
           }
         }
 

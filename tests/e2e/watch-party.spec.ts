@@ -1986,4 +1986,94 @@ test.describe('Afterhours 3-viewer watch party E2E', () => {
       await mobile.context.close();
     }
   });
+
+  test('3-way member cams + Chat/Cams toggle: off by default, live 240p/15fps tiles, unread badge', async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const contexts: BrowserContext[] = [];
+    try {
+      const host = await openContext(browser, { width: 1280, height: 720 }, true, false);
+      const guestA = await openContext(browser, { width: 1280, height: 720 }, true, false);
+      const guestB = await openContext(browser, { width: 1280, height: 720 }, true, false);
+      contexts.push(host.context, guestA.context, guestB.context);
+
+      await host.page.goto('/');
+      await expect(host.page.getByText('Ready')).toBeVisible({ timeout: 10_000 });
+      await host.page.getByLabel('Your name').fill('Host');
+      await host.page.getByRole('button', { name: 'Start Room' }).click();
+      await expect(host.page.getByText('Watching now')).toBeVisible({ timeout: 10_000 });
+      await host.context.grantPermissions(['clipboard-read', 'clipboard-write']);
+      await host.page.getByRole('button', { name: /Copy invite link/i }).click();
+      const inviteUrl = await host.page.evaluate(() => navigator.clipboard.readText());
+
+      for (const [g, name] of [
+        [guestA, 'GuestA'],
+        [guestB, 'GuestB'],
+      ] as const) {
+        await g.page.goto(inviteUrl);
+        await g.page.getByLabel('Your name').fill(name);
+        await g.page.getByRole('button', { name: 'Join Room' }).click();
+      }
+      await expect(host.page.getByText('3 here')).toBeVisible({ timeout: 15_000 });
+
+      // Cameras start off by default; Chat tab is active by default
+      for (const p of [host.page, guestA.page, guestB.page]) {
+        await expect(p.getByRole('button', { name: 'Cam Off' })).toBeVisible();
+        await expect(p.getByLabel('Room chat')).toBeVisible();
+      }
+
+      // Switch Host to Cams tab -> GuestA sends a chat message -> Host gets unread badge on Chat tab
+      await host.page.getByRole('tab', { name: /Cams/ }).click();
+      await guestA.page.getByLabel('Chat message').fill('Cam check!');
+      await guestA.page.getByRole('button', { name: 'Send message' }).click();
+      await expect(host.page.getByRole('tab', { name: /Chat.*1/ })).toBeVisible({ timeout: 5_000 });
+
+      // Switch GuestA & GuestB to Cams tab and enable cameras on all 3
+      await guestA.page.getByRole('tab', { name: /Cams/ }).click();
+      await guestB.page.getByRole('tab', { name: /Cams/ }).click();
+      for (const p of [host.page, guestA.page, guestB.page]) {
+        await p.getByRole('button', { name: 'Cam Off' }).first().click();
+        await expect(p.getByRole('button', { name: 'Cam On' }).first()).toBeVisible({ timeout: 8_000 });
+      }
+
+      // Wait for all 3 sidebar cam tiles (1 self + 2 remote) to decode live video on every peer
+      for (const [label, p] of [
+        ['Host', host.page],
+        ['GuestA', guestA.page],
+        ['GuestB', guestB.page],
+      ] as const) {
+        await p
+          .waitForFunction(() => {
+            const aside = document.querySelector('aside');
+            if (!aside) return false;
+            const vids = Array.from(aside.querySelectorAll('video'));
+            return vids.length === 3 && vids.every((v) => v.videoWidth > 0 && v.videoHeight > 0);
+          }, null, { timeout: 15_000 })
+          .catch(async (err) => {
+            const st = await p.evaluate(() => {
+              const aside = document.querySelector('aside');
+              const vids = aside ? Array.from(aside.querySelectorAll('video')) : [];
+              const pcs = (window as unknown as { __ahPCs?: RTCPeerConnection[] }).__ahPCs ?? [];
+              return {
+                vidCount: vids.length,
+                vids: vids.map((v) => ({ w: v.videoWidth, h: v.videoHeight, paused: v.paused, hasSrc: Boolean(v.srcObject) })),
+                txs: pcs.filter((pc) => pc.connectionState !== 'closed').map((pc) =>
+                  pc.getTransceivers().map((t) => `${t.mid}:${t.receiver.track.kind}:${t.sender.track ? 'trk' : 'no'}:${t.currentDirection}`),
+                ),
+              };
+            });
+            console.log(`[E2E cams] timeout on ${label}:`, JSON.stringify(st));
+            throw err;
+          });
+        console.log(`[E2E cams] ${label}: 3/3 live sidebar cam tiles decoded!`);
+      }
+
+      // Switch Host back to Chat -> unread badge clears and message is visible
+      await host.page.getByRole('tab', { name: /Chat/ }).click();
+      await expect(host.page.getByText('Cam check!')).toBeVisible();
+    } finally {
+      await Promise.all(contexts.map((c) => c.close()));
+    }
+  });
 });

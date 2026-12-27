@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -6,10 +6,12 @@ import {
   Copy,
   Crown,
   Loader2,
+  MessageSquare,
   Mic,
   MicOff,
   RefreshCw,
   UserMinus,
+  Video,
   Volume2,
   VolumeX,
   Wifi,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import { getInitials } from '../lib/formatters';
 import type { ChatMessage, ParticipantPublic } from '../types';
+import { MemberCams } from './MemberCams';
 import { RoomChat } from './RoomChat';
 
 interface Props {
@@ -34,6 +37,8 @@ interface Props {
   chatMessages: ChatMessage[];
   chatDisabled?: boolean;
   showChat?: boolean;
+  localCamStream: MediaStream | null;
+  remoteCamStreams: Record<string, MediaStream | null>;
   onSendChat: (text: string) => Promise<{ ok: boolean; error?: string }>;
   onCopyInvite: () => void;
   onRegenerateInvite: () => void;
@@ -56,6 +61,8 @@ export function ParticipantSidebar({
   chatMessages,
   chatDisabled = false,
   showChat = true,
+  localCamStream,
+  remoteCamStreams,
   onSendChat,
   onCopyInvite,
   onRegenerateInvite,
@@ -64,7 +71,25 @@ export function ParticipantSidebar({
   onClose,
 }: Props) {
   const [peopleOpen, setPeopleOpen] = useState(true);
+  const [panelTab, setPanelTab] = useState<'chat' | 'cams'>('chat');
+  const [unreadChat, setUnreadChat] = useState(0);
+  const prevMsgCountRef = useRef(chatMessages.length);
+
+  useEffect(() => {
+    const added = chatMessages.length - prevMsgCountRef.current;
+    prevMsgCountRef.current = chatMessages.length;
+    if (added > 0 && panelTab === 'cams') {
+      setUnreadChat((n) => n + added);
+    }
+  }, [chatMessages.length, panelTab]);
+
+  useEffect(() => {
+    if (panelTab === 'chat') setUnreadChat(0);
+  }, [panelTab]);
+
   if (!open) return null;
+
+  const activeCamsCount = participants.filter((p) => p.connected && p.camEnabled).length;
 
   const connectedCount = participants.filter((p) => p.connected).length;
   const hasLimit = maxParticipants > 0;
@@ -289,15 +314,69 @@ export function ParticipantSidebar({
         </div>
       )}
 
-      {/* Room chat pinned beside the movie (desktop) */}
+      {/* Chat | Cams toggle pinned beside the movie (desktop) */}
       {showChat && (
-        <RoomChat
-          messages={chatMessages}
-          selfId={selfId}
-          disabled={chatDisabled}
-          variant="sidebar"
-          onSend={onSendChat}
-        />
+        <div className="flex-1 min-h-0 flex flex-col border-t border-white/8">
+          <div className="flex p-1.5 gap-1 border-b border-white/6 bg-[#0b0b10]/80 shrink-0" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={panelTab === 'chat'}
+              onClick={() => setPanelTab('chat')}
+              className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                panelTab === 'chat'
+                  ? 'bg-white/12 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5 text-orange-400" />
+              <span>Chat</span>
+              {unreadChat > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-zinc-950 text-[10px] font-semibold leading-none">
+                  {unreadChat}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={panelTab === 'cams'}
+              onClick={() => setPanelTab('cams')}
+              className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                panelTab === 'cams'
+                  ? 'bg-white/12 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5 text-purple-400" />
+              <span>Cams</span>
+              {activeCamsCount > 0 && (
+                <span className="text-[10px] font-mono-num text-emerald-300">
+                  {activeCamsCount}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {panelTab === 'chat' ? (
+            <RoomChat
+              messages={chatMessages}
+              selfId={selfId}
+              disabled={chatDisabled}
+              variant="sidebar"
+              hideHeader
+              onSend={onSendChat}
+            />
+          ) : (
+            <MemberCams
+              participants={participants}
+              selfId={selfId}
+              localCamStream={localCamStream}
+              remoteCamStreams={remoteCamStreams}
+              localSpeaking={localSpeaking}
+            />
+          )}
+        </div>
       )}
     </aside>
   );

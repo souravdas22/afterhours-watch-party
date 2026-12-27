@@ -139,6 +139,7 @@ export function validateClientStatus(raw: unknown): ClientStatusPayload | null {
     out.bufferSeconds = Math.min(36000, s.bufferSeconds);
   }
   if (typeof s.micEnabled === 'boolean') out.micEnabled = s.micEnabled;
+  if (typeof s.camEnabled === 'boolean') out.camEnabled = s.camEnabled;
   if (typeof s.speaking === 'boolean') out.speaking = s.speaking;
   if (
     s.connectionQuality === 'good' ||

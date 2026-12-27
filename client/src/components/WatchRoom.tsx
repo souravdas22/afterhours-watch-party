@@ -6,11 +6,14 @@ import {
   Copy,
   Film,
   LogOut,
+  MessageSquare,
   Mic,
   MicOff,
   Play,
   Sliders,
   Users,
+  Video,
+  VideoOff,
   WifiOff,
   AlertTriangle,
 } from 'lucide-react';
@@ -36,6 +39,7 @@ import {
   type VoiceSettings,
 } from '../types';
 import { DiagnosticsModal } from './DiagnosticsModal';
+import { MemberCams } from './MemberCams';
 import { MoviePickerModal } from './MoviePickerModal';
 import { ParticipantSidebar } from './ParticipantSidebar';
 import { RoomChat } from './RoomChat';
@@ -104,6 +108,10 @@ export function WatchRoom({
   const [someoneSpeaking, setSomeoneSpeaking] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
+  const [camEnabled, setCamEnabled] = useState(false);
+  const [localCamStream, setLocalCamStream] = useState<MediaStream | null>(null);
+  const [remoteCamStreams, setRemoteCamStreams] = useState<Record<string, MediaStream | null>>({});
+  const [mobilePanelTab, setMobilePanelTab] = useState<'chat' | 'cams'>('chat');
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [microphones, setMicrophones] = useState<MediaDeviceInfo[]>([]);
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
@@ -150,6 +158,7 @@ export function WatchRoom({
   const hostLocalFileRef = useRef<File | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const remoteScreenStreamRef = useRef<MediaStream | null>(null);
+  const localCamStreamRef = useRef<MediaStream | null>(null);
   const movieCaptureStreamRef = useRef<MediaStream | null>(null);
   const adaptiveLiveModeRef = useRef(false);
   const viewerStallTimestampsRef = useRef<Map<string, number[]>>(new Map());
@@ -595,6 +604,9 @@ export function WatchRoom({
           }
         }
       },
+      onRemoteCamStream: (peerId, stream) => {
+        setRemoteCamStreams((prev) => (prev[peerId] === stream ? prev : { ...prev, [peerId]: stream }));
+      },
       onPeerStateChange: (_peerId, state) => {
         if (state === 'connected') {
           socket.emit('participant:status', { connectionQuality: 'good' });
@@ -745,6 +757,12 @@ export function WatchRoom({
     const onLeft = (ev: { participantId: string; name: string }) => {
       pushToast('info', `${ev.name} left the room.`);
       voice.detachRemoteStream(ev.participantId);
+      setRemoteCamStreams((prev) => {
+        if (!(ev.participantId in prev)) return prev;
+        const next = { ...prev };
+        delete next[ev.participantId];
+        return next;
+      });
     };
     const onClosed = (ev: { reason?: string }) => {
       onLeave(ev.reason || 'The watch party has ended.');
@@ -803,6 +821,10 @@ export function WatchRoom({
       streamBridgeRef.current.onTransportError = undefined;
       voice.dispose();
       stopLocalScreenTracks(false);
+      if (localCamStreamRef.current) {
+        for (const t of localCamStreamRef.current.getTracks()) t.stop();
+        localCamStreamRef.current = null;
+      }
       remoteScreenStreamRef.current = null;
       hostLocalFileRef.current = null;
       if (hostObjectUrlRef.current) {
@@ -1649,6 +1671,65 @@ export function WatchRoom({
     }
   }, [micEnabled, pushToast, socket]);
 
+  const handleToggleCam = useCallback(async () => {
+    if (camEnabled) {
+      if (localCamStreamRef.current) {
+        for (const t of localCamStreamRef.current.getTracks()) t.stop();
+        localCamStreamRef.current = null;
+      }
+      setLocalCamStream(null);
+      setCamEnabled(false);
+      peerManagerRef.current?.setLocalCamTrack(null);
+      socket.emit('participant:status', { camEnabled: false });
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      pushToast('error', 'Camera isn’t available in this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 426, max: 480 },
+          height: { ideal: 240, max: 270 },
+          frameRate: { ideal: 15, max: 15 },
+        },
+        audio: false,
+      });
+      const track = stream.getVideoTracks()[0];
+      if (!track) {
+        for (const t of stream.getTracks()) t.stop();
+        pushToast('error', 'No camera found.');
+        return;
+      }
+      track.onended = () => {
+        if (localCamStreamRef.current === stream) {
+          localCamStreamRef.current = null;
+          setLocalCamStream(null);
+          setCamEnabled(false);
+          peerManagerRef.current?.setLocalCamTrack(null);
+          socket.emit('participant:status', { camEnabled: false });
+        }
+      };
+      localCamStreamRef.current = stream;
+      setLocalCamStream(stream);
+      setCamEnabled(true);
+      peerManagerRef.current?.setLocalCamTrack(track);
+      socket.emit('participant:status', { camEnabled: true });
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        pushToast('error', 'Camera permission denied. Allow camera access to turn it on.');
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        pushToast('error', 'No camera found on this device.');
+      } else {
+        pushToast('error', 'Couldn’t turn on camera.');
+      }
+    }
+  }, [camEnabled, pushToast, socket]);
+
   const handleVoiceSettingsChange = useCallback(
     async (patch: Partial<VoiceSettings>) => {
       setVoiceSettings((prev) => ({ ...prev, ...patch }));
@@ -2063,6 +2144,19 @@ export function WatchRoom({
 
                 <button
                   type="button"
+                  onClick={() => void handleToggleCam()}
+                  className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+                    camEnabled
+                      ? 'bg-emerald-500/20 border border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/30'
+                      : 'bg-white/8 hover:bg-white/14 border border-white/10 text-zinc-200'
+                  }`}
+                >
+                  {camEnabled ? <Video className="w-4 h-4" /> : <VideoOff className="w-4 h-4 text-zinc-400" />}
+                  <span>{camEnabled ? 'Cam On' : 'Cam Off'}</span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setVoiceSettingsOpen(true)}
                   className="p-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/8 text-zinc-300 hover:text-white transition"
                   title="Voice & Audio Ducking Settings"
@@ -2097,20 +2191,66 @@ export function WatchRoom({
               </div>
             </div>
 
-            {/* Inline room chat below the movie on mobile/tablet (< lg) */}
+            {/* Inline Chat | Cams panel below the movie on mobile/tablet (< lg) */}
             {!isDesktop && (
-              <RoomChat
-                messages={chatMessages}
-                selfId={selfId}
-                disabled={!socketConnected}
-                variant="below"
-                onSend={handleSendChat}
-              />
+              <div className="glass-panel rounded-2xl overflow-hidden flex flex-col shrink-0">
+                <div className="flex p-1.5 gap-1 border-b border-white/8 bg-[#0b0b10]/80" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePanelTab === 'chat'}
+                    onClick={() => setMobilePanelTab('chat')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      mobilePanelTab === 'chat'
+                        ? 'bg-white/12 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-orange-400" />
+                    <span>Chat</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobilePanelTab === 'cams'}
+                    onClick={() => setMobilePanelTab('cams')}
+                    className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition ${
+                      mobilePanelTab === 'cams'
+                        ? 'bg-white/12 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    <Video className="w-3.5 h-3.5 text-purple-400" />
+                    <span>Cams</span>
+                  </button>
+                </div>
+
+                {mobilePanelTab === 'chat' ? (
+                  <RoomChat
+                    messages={chatMessages}
+                    selfId={selfId}
+                    disabled={!socketConnected}
+                    variant="below"
+                    hideHeader
+                    onSend={handleSendChat}
+                  />
+                ) : (
+                  <div className="h-64 flex flex-col">
+                    <MemberCams
+                      participants={snapshot.participants}
+                      selfId={selfId}
+                      localCamStream={localCamStream}
+                      remoteCamStreams={remoteCamStreams}
+                      localSpeaking={localSpeaking}
+                    />
+                  </div>
+                )}
+              </div>
             )}
           </div>
         </main>
 
-        {/* Desktop collapsible sidebar (people + live chat beside the movie) */}
+        {/* Desktop collapsible sidebar (people + live Chat | Cams beside the movie) */}
         <ParticipantSidebar
           open={sidebarOpen}
           selfId={selfId}
@@ -2124,6 +2264,8 @@ export function WatchRoom({
           chatMessages={chatMessages}
           chatDisabled={!socketConnected}
           showChat={isDesktop}
+          localCamStream={localCamStream}
+          remoteCamStreams={remoteCamStreams}
           onSendChat={handleSendChat}
           onCopyInvite={() => void handleCopyInvite()}
           onRegenerateInvite={handleRegenerateInvite}
@@ -2136,7 +2278,7 @@ export function WatchRoom({
         />
       </div>
 
-      {/* Mobile slide-over participant drawer (chat sits inline below the movie) */}
+      {/* Mobile slide-over participant drawer (Chat | Cams sits inline below the movie) */}
       <ParticipantSidebar
         open={mobileDrawerOpen}
         isMobileDrawer
@@ -2151,6 +2293,8 @@ export function WatchRoom({
         chatMessages={chatMessages}
         chatDisabled={!socketConnected}
         showChat={false}
+        localCamStream={localCamStream}
+        remoteCamStreams={remoteCamStreams}
         onSendChat={handleSendChat}
         onCopyInvite={() => void handleCopyInvite()}
         onRegenerateInvite={handleRegenerateInvite}

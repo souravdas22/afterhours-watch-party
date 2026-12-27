@@ -126,6 +126,7 @@ export class RoomStore {
       buffering: false,
       bufferSeconds: 0,
       micEnabled: false,
+      camEnabled: false,
       speaking: false,
       connectionQuality: 'good',
       joinedAt: now,
@@ -428,6 +429,7 @@ export class RoomStore {
       buffering: false,
       bufferSeconds: 0,
       micEnabled: false,
+      camEnabled: false,
       speaking: false,
       connectionQuality: 'connecting',
       joinedAt: now,
@@ -743,6 +745,7 @@ export class RoomStore {
     if (status.buffering !== undefined) participant.buffering = status.buffering;
     if (status.bufferSeconds !== undefined) participant.bufferSeconds = status.bufferSeconds;
     if (status.micEnabled !== undefined) participant.micEnabled = status.micEnabled;
+    if (status.camEnabled !== undefined) participant.camEnabled = status.camEnabled;
     if (status.speaking !== undefined) participant.speaking = status.speaking;
     if (status.connectionQuality !== undefined) participant.connectionQuality = status.connectionQuality;
     participant.lastSeenAt = now;
